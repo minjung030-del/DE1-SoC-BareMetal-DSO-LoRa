@@ -15,7 +15,7 @@
 | **v0.1** | 2026.11 초 | 폴링(`timer_poll`) 기반 DSO · 64-pt FFT 초안 (CPulator) | [`src/텀프_초안업데이트ver_cpulator.c`](src/텀프_초안업데이트ver_cpulator.c) |
 | **v1.0** | 2026.11.06~10 | Timer 0(IRQ0) · Audio(IRQ6) 예외 벡터 통합 + 설계 계획서 | [`src/de1soc_cpulator_irq_dual_source.c`](src/de1soc_cpulator_irq_dual_source.c) · [`docs/설계계획서_Public.docx`](docs/설계계획서_Public.docx) |
 | **v1.5** | 2026.11.17~24 | DE1-SoC 실보드 1차 이식 (`.reset`, WM8731 I2C, 조이스틱/KEY0, 중간 구동 영상) | [`src/de1soc_board_irq_dual_source_v1.c`](src/de1soc_board_irq_dual_source_v1.c) · [`assets/v1_5_board_dac_demo.mp4`](assets/v1_5_board_dac_demo.mp4) |
-| **v2.0 (최종)** | **2026.12.01** | **LINE IN 캘리브레이션 · Mode 1/2 이중 모드 · PS/2+조이스틱 통합 · Timer 1 115200 bps SW UART(LoRa E220) · 실보드 10항목 ALL PASS** | **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** · **[`docs/최종결과보고서_Public.docx`](docs/최종결과보고서_Public.docx)** · **[11절 최종본 상세 보기](#11-최종-실보드-확장-구현-v20-final-board-build--20261201)** · **[펌웨어 인터랙티브 해부 (웹 시뮬레이션)](https://minjung030-del.github.io/TermProject/)** |
+| **v2.0 (최종)** | **2026.12.01** | **LINE IN 캘리브레이션 · Mode 1/2 이중 모드 · PS/2+조이스틱 통합 · Timer 1 115200 bps SW UART(LoRa E220) · 실보드 10항목 ALL PASS** | **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** · **[`docs/최종결과보고서_Public.docx`](docs/최종결과보고서_Public.docx)** · **[11절 최종본 상세 보기](#11-최종-실보드-확장-구현-v20-final-board-build--20261201)** · **[펌웨어 인터랙티브 해부 (웹 시뮬레이션)](https://minjung030-del.github.io/DE1-SoC-BareMetal-DSO-LoRa/)** |
 
 ---
 
@@ -292,7 +292,7 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
 | **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** | C Source | **[v2.0 최종 실보드 빌드]** 1-point 전압 캘리브레이션(`1414 mVpk`), Mode 1(스코프+DDS) / Mode 2(이상감지+2초 알람+래치), PS/2 마우스+조이스틱+KEY0 통합 입력, Timer 1 기반 115200 bps SW UART(LoRa E220) 완성본 (1,587줄) |
 | **[`src/de1soc_board_irq_dual_source_v2_annotated.c`](src/de1soc_board_irq_dual_source_v2_annotated.c)** | C Source | **[v2.0 최종 한국어 주석본]** 최종 실보드 코드에 `SECTION` 목차와 한국어 상세 해설 주석을 추가한 코드 리뷰용 파일 (2,086줄) |
 | **[`src/de1soc_board_irq_dual_source_v1.c`](src/de1soc_board_irq_dual_source_v1.c)** | C Source | **[v1.5 실보드 1차 이식 보존본]** 2026-11-24 기준 실보드 빌드 — `.reset` 벡터, AV Config 코어(`0xFF203000`) 기반 WM8731 초기화, ADC 조이스틱 + `KEY0` 제어 및 듀얼 소스 모니터링 (1,005줄) |
-| **[`docs/index.html`](docs/index.html)** | HTML | **[v2.0 인터랙티브 펌웨어 해부 문서]** 최종 실보드 코드의 VGA 화면·DDS·링버퍼·히스테리시스 트리거·64-pt FFT·Mode 2 상태머신·LoRa SW UART 비트 파형을 브라우저에서 직접 시뮬레이션 ([라이브 웹 보기](https://minjung030-del.github.io/TermProject/)) |
+| **[`docs/index.html`](docs/index.html)** | HTML | **[v2.0 인터랙티브 펌웨어 해부 문서]** 최종 실보드 코드의 VGA 화면·DDS·링버퍼·히스테리시스 트리거·64-pt FFT·Mode 2 상태머신·LoRa SW UART 비트 파형을 브라우저에서 직접 시뮬레이션 ([라이브 웹 보기](https://minjung030-del.github.io/DE1-SoC-BareMetal-DSO-LoRa/)) |
 | **[`docs/최종결과보고서_Public.docx`](docs/최종결과보고서_Public.docx)** | DOCX | **[v2.0 공식 최종 결과보고서]** 설계 배경·아키텍처·WM8731 레지스터·검증 결과표(10개 항목 ALL PASS)·타이밍/메모리 분석·실보드 시연 사진 4종 (16p, 개인정보 마스킹 공개본) |
 | **[`docs/설계계획서_Public.docx`](docs/설계계획서_Public.docx)** | DOCX | **[v1.0 공식 설계 계획서]** 초기 설계 규격, 아날로그 루프백·FFT·인터럽트 검증 계획 및 역할 분담 (7p, 개인정보 마스킹 공개본) |
 | **[`src/de1soc_cpulator_irq_dual_source.c`](src/de1soc_cpulator_irq_dual_source.c)** | C Source | **최신 통합 메인 소스 코드**: Nios II 하드웨어 예외 벡터 등록(`.section .exceptions`, `0x20`), Timer IRQ(1ms SysTick), Audio IRQ(FIFO In/Out 비차단 링버퍼), DAC PCM vs ADC Input 듀얼 소스 스위칭(`[SOURCE]`), 30 FPS 선택적 소거 렌더러 |
@@ -343,7 +343,7 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
 ## 11. 최종 실보드 확장 구현 (v2.0 Final Board Build — 2026.12.01)
 
 > **최종 설계 제목**: **DE1-SoC Nios II 기반 실시간 오실로스코프 스펙트럼 분석기 및 원격 이상감지 경보 시스템**  
-> **공식 문서**: [`설계계획서_Public.docx`](docs/설계계획서_Public.docx) (11/10) · [`최종결과보고서_Public.docx`](docs/최종결과보고서_Public.docx) (12/01) · [펌웨어 인터랙티브 해부 웹페이지](https://minjung030-del.github.io/TermProject/)
+> **공식 문서**: [`설계계획서_Public.docx`](docs/설계계획서_Public.docx) (11/10) · [`최종결과보고서_Public.docx`](docs/최종결과보고서_Public.docx) (12/01) · [펌웨어 인터랙티브 해부 웹페이지](https://minjung030-del.github.io/DE1-SoC-BareMetal-DSO-LoRa/)
 
 앞선 1–10절의 설계·시뮬레이션 및 v1.5(11/17–11/24) 실보드 1차 이식 이후, 실제 DE1-SoC 하드웨어에서 전압 캘리브레이션, 이중 동작 모드(계측기 + 원격 이상 감지기), PS/2 마우스+조이스틱 통합 포인터, 그리고 하드웨어 UART 부재를 해결한 소프트웨어 비트뱅잉 UART 기반 LoRa 무선 경보 송신까지 확장해 최종본(**[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)**, 1,587줄)을 완성하고 실보드 10개 검증 항목을 전량 PASS했습니다.
 
@@ -447,7 +447,7 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
   * 최종 결과보고서 (16p, 개인정보 마스킹 공개본): [`docs/최종결과보고서_Public.docx`](docs/최종결과보고서_Public.docx)
   * 설계 계획서 (7p, 개인정보 마스킹 공개본): [`docs/설계계획서_Public.docx`](docs/설계계획서_Public.docx)
   * v2.0 최종 한국어 상세 주석 코드 (2,086줄): [`src/de1soc_board_irq_dual_source_v2_annotated.c`](src/de1soc_board_irq_dual_source_v2_annotated.c)
-* **인터랙티브 펌웨어 해부 웹문서 ([웹에서 바로 열기](https://minjung030-del.github.io/TermProject/) · 소스: [`docs/index.html`](docs/index.html))**:
+* **인터랙티브 펌웨어 해부 웹문서 ([웹에서 바로 열기](https://minjung030-del.github.io/DE1-SoC-BareMetal-DSO-LoRa/) · 소스: [`docs/index.html`](docs/index.html))**:
   * 최종 실보드 코드(`de1soc_board_irq_dual_source.c`)의 실제 상수와 알고리즘을 브라우저에서 그대로 재현해 실시간 VGA 스코프·FFT·Avalon-MM 메모리 맵·Nios II 6단 파이프라인·링버퍼·트리거·64-pt FFT 버터플라이·Mode 2 상태머신·LoRa SW UART 비트 파형을 직접 조작하며 확인할 수 있습니다.
 
 
