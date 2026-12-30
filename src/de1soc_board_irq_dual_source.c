@@ -1,6 +1,5 @@
 /*
  * DE1-SoC / Intel FPGA Monitor Program v2.0 Final Board Build (Nios II, 8 kS/s).
- * Implements C:\mj_term\spec\spec_v2_final.md:
  *
  * - Single LINE IN input (WM8731 0 dB, ADC_FS_MV_PEAK = 1414 mVpk, 4x default):
  *     Time domain : 0.25 V/div (1 px = 10 mVpk, +/-0.49 Vpk visible)
@@ -301,7 +300,7 @@ typedef struct {
 } scope_state_t;
 
 /* ============================================================================
- * Global State Variables (spec_v2_final.md §6)
+ * Global State Variables
  * ============================================================================ */
 static volatile uint32_t g_jiffies = 0;
 static volatile uint32_t g_adc_total = 0;
@@ -1082,7 +1081,7 @@ static void uart_poll_tx(void) {
 }
 
 /* ============================================================================
- * Oscilloscope GUI & Interaction Manager (spec_v2_final.md §5)
+ * Oscilloscope GUI & Interaction Manager
  * ============================================================================ */
 static void update_mode_text(void) {
     if (g_op_mode == OP_MODE_1) {
@@ -1135,7 +1134,7 @@ static void gui_init(void) {
     /* Bottom-right [MODE 1/2] button */
     draw_box(246, 208, 314, 221, COLOR_CYAN);
 
-    /* Right-panel labels (spec_v2_final.md §5.2) */
+    /* Right-panel labels */
     vga_draw_text(63, 4,  "[+F]");
     vga_draw_text(72, 4,  "[-F]");
     vga_draw_text(63, 7,  "[+A]");
@@ -1193,7 +1192,7 @@ static void update_hud_text(uint32_t peak_hz, uint32_t time_peak_mv, int trigger
         vga_draw_text(61, 30, g_alarm_active ? "State: ALERT! " : "State: OK     ");
     }
 
-    /* Spectrum Peak (D5 noise-gated) & Time-domain Peak Mag (D4 unified) */
+    /* Spectrum Peak (noise-gated) & Time-domain Peak Mag (unified) */
     fmt_khz_line(buf, "Peak", peak_hz);
     vga_draw_text(61, 17, buf);
 
