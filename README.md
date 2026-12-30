@@ -2,7 +2,20 @@
 
 > **Interactive Digital Storage Oscilloscope & Real-Time FFT Spectrum Analyzer on DE1-SoC (Nios II Soft-Core)**  
 > **개발 환경**: Terasic DE1-SoC (Intel Cyclone V SoC 5CSEMA5F31C6, Nios II Soft-Core Processor @ 100MHz)  
-> **구현 언어**: Pure C (Bare-Metal, No-MMU, No-RTOS, 16-bit Q8 Fixed-Point Integer DSP)
+> **구현 언어**: Pure C (Bare-Metal, No-MMU, No-RTOS, 16-bit Fixed-Point Integer DSP)
+
+---
+
+### 프로젝트 개발 히스토리 & 최종본(v2.0) 바로가기
+
+본 저장소는 초기 폴링 시뮬레이터 초안부터 최종 DE1-SoC 실보드 펌웨어(v2.0)까지의 전체 개발 과정을 순서대로 기록하고 있습니다.
+
+| 단계 | 시점 | 주요 구현 내용 | 소스 / 문서 |
+| :---: | :---: | :--- | :--- |
+| **v0.1** | 2026.11 초 | 폴링(`timer_poll`) 기반 DSO · 64-pt FFT 초안 (CPulator) | [`src/텀프_초안업데이트ver_cpulator.c`](src/텀프_초안업데이트ver_cpulator.c) |
+| **v1.0** | 2026.11.06 | Timer 0(IRQ0) · Audio(IRQ6) 예외 벡터 통합 + 듀얼 소스(`DAC/ADC`) | [`src/de1soc_cpulator_irq_dual_source.c`](src/de1soc_cpulator_irq_dual_source.c) |
+| **v1.5** | 2026.11.24 | DE1-SoC 실보드 1차 이식 (`.reset`, WM8731 MMIO, ADC 조이스틱/KEY0) | [`src/de1soc_board_irq_dual_source_v1.c`](src/de1soc_board_irq_dual_source_v1.c) |
+| **v2.0 (최종)** | **2026.12.01** | **LINE IN 캘리브레이션 · Mode 1/2 이중 모드 · PS/2+조이스틱 통합 · Timer 1 115200 bps SW UART(LoRa E220) 완성** | **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** · **[11절 최종본 상세 보기](#11-최종-실보드-확장-구현-v20-final-board-build--20261201)** · **[펌웨어 인터랙티브 해부 (`docs/index.html`)](docs/index.html)** |
 
 ---
 
@@ -242,10 +255,12 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
 텀프로젝트/
 ├── README.md                              # 저장소 종합 기술 문서
 ├── src/                                   # 메인 C 소스 코드
-│   ├── de1soc_board_irq_dual_source.c     # 실제 DE1-SoC 보드용 IRQ 듀얼 소스 C 소스 (WM8731/조이스틱/KEY0)
-│   ├── de1soc_cpulator_irq_dual_source.c  # 최신 IRQ 듀얼 소스 통합 C 소스 (메인)
-│   └── 텀프_초안업데이트ver_cpulator.c          # 폴링 방식 초기 C 소스 (참고용)
+│   ├── de1soc_board_irq_dual_source.c     # [v2.0 최종] 실제 DE1-SoC 보드용 최종 펌웨어 (Mode 1/2 · PS/2+조이스틱 · LoRa SW UART)
+│   ├── de1soc_board_irq_dual_source_v1.c  # [v1.5 보존] 11/24 실보드 1차 이식 버전 (WM8731/조이스틱/KEY0)
+│   ├── de1soc_cpulator_irq_dual_source.c  # [v1.0] CPulator IRQ 듀얼 소스 통합 C 소스
+│   └── 텀프_초안업데이트ver_cpulator.c          # [v0.1] 폴링 방식 초기 C 소스 (참고용)
 ├── docs/                                  # 프로젝트 문서 및 설계 레퍼런스
+│   ├── index.html                         # [v2.0] DE1-SoC 스코프 펌웨어 인터랙티브 해부 웹문서 (GitHub Pages용)
 │   ├── DE1SoC_Fixed_Point_설계_근거.md     # 고정소수점(Q1.15/Q17.15/Q2.14) 정밀도 및 오차 분석 보고서
 │   ├── README_CPulator_dual_source.md     # DAC/ADC 듀얼 소스 IRQ 아키텍처 상세 문서
 │   ├── termproject_2026.pdf               # 과목 공식 텀프로젝트 가이드라인
@@ -261,7 +276,9 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
 
 | 경로 및 파일명 | 종류 | 상세 설명 및 역할 |
 | :--- | :---: | :--- |
-| **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** | C Source | **실제 DE1-SoC 보드용 통합 소스 코드**: `.reset` 벡터 포함, AV Config 코어(`0xFF203000`) 기반 WM8731 코덱 초기화, ADC 조이스틱(`0xFF204000`) + `KEY0`(`0xFF200050`) 디바운싱 포인터 제어, `8kHz`/`48kHz` 샘플레이트 선택 및 듀얼 소스 모니터링 지원 |
+| **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** | C Source | **[v2.0 최종 실보드 빌드]** 1-point 전압 캘리브레이션(`1414 mVpk`), Mode 1(스코프+DDS) / Mode 2(이상감지+2초 알람+래치), PS/2 마우스+조이스틱+KEY0 통합 입력, Timer 1 기반 115200 bps SW UART(LoRa E220) 완성본 (1,587줄) |
+| **[`src/de1soc_board_irq_dual_source_v1.c`](src/de1soc_board_irq_dual_source_v1.c)** | C Source | **[v1.5 실보드 1차 이식 보존본]** 2026-11-24 기준 실보드 빌드 — `.reset` 벡터, AV Config 코어(`0xFF203000`) 기반 WM8731 초기화, ADC 조이스틱 + `KEY0` 제어 및 듀얼 소스 모니터링 (1,005줄) |
+| **[`docs/index.html`](docs/index.html)** | HTML | **[v2.0 인터랙티브 펌웨어 해부 문서]** 최종 실보드 코드의 VGA 화면·DDS·링버퍼·히스테리시스 트리거·64-pt FFT·Mode 2 상태머신·LoRa SW UART 비트 파형을 브라우저에서 직접 시뮬레이션하며 해부한 문서 |
 | **[`src/de1soc_cpulator_irq_dual_source.c`](src/de1soc_cpulator_irq_dual_source.c)** | C Source | **최신 통합 메인 소스 코드**: Nios II 하드웨어 예외 벡터 등록(`.section .exceptions`, `0x20`), Timer IRQ(1ms SysTick), Audio IRQ(FIFO In/Out 비차단 링버퍼), DAC PCM vs ADC Input 듀얼 소스 스위칭(`[SOURCE]`), 30 FPS 선택적 소거 렌더러 |
 | **[`src/텀프_초안업데이트ver_cpulator.c`](src/텀프_초안업데이트ver_cpulator.c)** | C Source | **초기 메인 소스 코드 (참고용)**: 단일 슈퍼루프 소프트웨어 폴링(`timer_poll()`) 기반 DSO/FFT 구현체 |
 | **[`docs/README_CPulator_dual_source.md`](docs/README_CPulator_dual_source.md)** | Markdown | **듀얼 소스 모니터링 설계 문서**: CPulator 시뮬레이터의 ADC/DAC 독립 동작 특성 및 디지털 링버퍼 모니터링(`g_dac_ring`) 설계 근거 상세 정리 |
@@ -304,3 +321,67 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
 3. FPGA 이미지의 오디오 샘플레이트 및 타이머 클록에 맞게 상단 매크로(`AUDIO_SAMPLE_RATE`: `8000u` 또는 `48000u`, `TIMER_CLOCK_HZ`: 기본 `100000000u`)를 확인합니다.
 4. 부팅 후 VGA 우측 하단 HUD에서 **`Codec: OK`**, **`Input: Joystick`**, **`KEY0: UP`** 표시를 확인합니다. (`Codec: ERROR` 시 오디오 IRQ가 시작되지 않도록 안전 정지)
 5. **조이스틱(ADC Ch0/Ch1) & `KEY0` 조작**: 조이스틱으로 커서를 이동하고 `KEY0`을 눌러 `[+F]`/`[-F]`/`[+A]`/`[-A]`/`[SOURCE]` 버튼 클릭 및 $V_1$/`<T>` 커서 드래그를 수행합니다. 3.5mm AUX 케이블로 Line-Out과 Line-In을 루프백 연결한 뒤 `[SOURCE]`를 `ADC Input`으로 전환하면 실제 아날로그 입력 파형과 FFT 스펙트럼을 확인할 수 있습니다.
+
+---
+
+## 11. 최종 실보드 확장 구현 (v2.0 Final Board Build — 2026.12.01)
+
+> 앞선 1~10절의 설계·시뮬레이션 및 v1.5(11/24) 실보드 1차 이식 이후, 실제 DE1-SoC 하드웨어에서 전압 캘리브레이션, 이중 동작 모드(계측기 + 원격 이상 감지기), PS/2 마우스+조이스틱 통합 포인터, 그리고 하드웨어 UART 부재를 해결한 소프트웨어 비트뱅잉 UART 기반 LoRa 무선 경보 송신까지 확장해 최종본(**[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)**, 1,587줄)을 완성했습니다.
+
+### 11.1 v1.5 (2026.11.24) → v2.0 최종본 (2026.12.01) 주요 진화 요약
+
+| 항목 | v1.5 (11/24 보존본) | v2.0 최종 실보드 빌드 (12/01) |
+| :--- | :--- | :--- |
+| **입력 경로 및 캘리브레이션** | `DAC PCM` / `ADC INPUT` 토글, 미보정 레벨(`Level 0..5`) | 단일 **LINE IN** (`WM8731 0 dB`) + **1-point 보드 캘리브레이션** (`ADC_FS_MV_PEAK = 1414 mVpk`) |
+| **동작 모드** | 단일 오실로스코프 + DDS 출력 | **Mode 1**(계측기 + DDS 함수발생기) / **Mode 2**(원격 이상 감지기 + 2초 알람 홀드 + 래치 경보) 전환 |
+| **파형 안정화 및 정합성** | 기본 링버퍼 캡처 | **1024-sample 링버퍼 + `PIE=0` Atomic Snapshot(477샘플)** + **15 mV 히스테리시스 상승 에지 트리거** (`TRIG` / `AUTO`) |
+| **포인터 입력 장치** | ADC 조이스틱 + `KEY0` 단일 지원 | **PS/2 마우스(`0xFF200100`, non-blocking `0xF4` 초기화) + ADC 조이스틱 + `KEY0` OR 클릭** 통합 (10 ms 폴링) |
+| **무선 통신 (LoRa E220)** | 미지원 | **Timer 1(868 tick) 기반 115200 bps 8N1 소프트웨어 비트뱅잉 UART** (`JP1 D0` TX, `JP1 D1` AUX) 구현 |
+| **연동 주변장치 수** | 5~6개 | **9개 복합 연동** (VGA Pixel, VGA Char, Audio Codec/WM8731, Timer 0, Timer 1, PS/2 Mouse, ADC Joystick, KEY0, JP1 GPIO/LoRa) |
+
+---
+
+### 11.2 단일 LINE IN 전압 캘리브레이션 · Atomic Snapshot · 히스테리시스 트리거
+
+* **1-point 실보드 전압 캘리브레이션**: WM8731 `0 dB` 기준 풀스케일(`32768`)을 `ADC_FS_MV_PEAK = 1414 mVpk`로 실측 보정하여, 시간축 파형(`0.25 V/div`)·64-pt FFT(`0.10 V/div`, 125 Hz bin)·HUD `MAG`·UART `MAG`·`OVER_AMP` 판정이 모두 동일한 물리 전압 단위(mV/Vpk)를 사용하도록 통일했습니다.
+* **`PIE=0` Atomic Snapshot (477샘플)**: `audio_isr()`(IRQ 6)는 1024-sample 링버퍼(`g_adc_ring[g_adc_total & 1023]`)에 쓰기만 수행하고, 메인 루프의 `capture_snapshot()`은 약 25~35 µs 동안만 `PIE=0` 상태에서 최신 **477샘플**(트리거 탐색 창 256 + 화면 표시 221)을 통째로 복사하여 한 프레임의 파형과 FFT(최신 64샘플)가 정확히 같은 시점의 데이터를 사용하도록 보장했습니다.
+* **15 mV 히스테리시스 상승 에지 트리거 (`find_rising_edge()`)**: 잡음 위에서 오트리거되는 현상을 막기 위해 신호가 트리거 레벨보다 `TRIG_HYST_MV = 15 mV` 아래로 한 번 내려가야 장전(armed)되고, 이후 기준 이상이 되는 첫 샘플에서 화면을 시작합니다. 조건을 만족하는 에지가 없으면 `AUTO` 모드로 `snap[256]`부터 자동 표시합니다.
+
+---
+
+### 11.3 Mode 1 / Mode 2 이중 동작 모드 및 래치 경보
+
+* **Mode 1 (계측기 + DDS 함수발생기)**
+  * 32-bit 위상누적(`g_audio_phase += g_dac_phase_inc`)과 32-entry 사인 테이블(`SINE_LUT[32]`)을 이용해 곱셈 없이 `0 ~ 3.50 kHz` (Level 0~5) 정현파를 LINE OUT으로 생성합니다.
+  * 빨간 점선 커서는 상승 에지 트리거 레벨을 조절하며, 1초(`1000 ms`)마다 현재 `PEAK`/`MAG` 상태를 LoRa로 송신합니다.
+* **Mode 2 (원격 이상 감지기 + 알람)**
+  * 매 프레임 `peak_hz > LimF` (`NOISE_CUTOFF_MV = 15 mVpk` 이상일 때)이면 `OVER_FREQ`, `Mag >= LimA`이면 `OVER_AMP` 플래그를 세우고 빨간 커서로 진폭 한계(`LimA`, `0.01 ~ 0.46 Vpk`)를 직관적으로 조절합니다.
+  * 이상 감지 시 마지막 이상 프레임으로부터 **2초(`2000 ms`) 동안 1.00 kHz 경보음**(Level 5 ↔ 1, `250 ms` 교번)을 출력합니다.
+  * 이상 기간 동안 관측된 최대 `PEAK`/`MAG`와 경보 플래그는 **래치(Latch)**로 유지되어 2초(`2000 ms`) 주기 LoRa 송신이 **성공할 때까지 유실 없이 보존**되며, 송신 완료 후에만 래치가 해제됩니다.
+
+---
+
+### 11.4 듀얼 포인터 입력 통합 (PS/2 마우스 + ADC 조이스틱 + KEY0)
+
+* `input_poll_pointer()`가 `10 ms`마다 **PS/2 마우스(`0xFF200100`)**, **ADC 조이스틱(`+0=X, +1=Y`, 데드존 `512`)**, **`KEY0`(`20 ms` 디바운싱)**을 함께 읽어 단일 화면 포인터로 합칩니다.
+* PS/2 마우스는 미연결 상태에서도 보드가 멈추지 않도록 타임아웃 기반 non-blocking `0xF4` 초기화를 적용했고, 이동량은 합산·클릭은 `KEY0 || 마우스 좌클릭`으로 OR 통합해 보드 단독·마우스 연결 환경 모두에서 즉시 조작할 수 있습니다.
+
+---
+
+### 11.5 Timer 1 기반 115200 bps 소프트웨어 비트뱅잉 UART → LoRa E220 송신
+
+DE1-SoC Computer 기본 이미지에서 외부 E220-900T22D LoRa 모듈에 직접 연결할 하드웨어 UART가 없는 제약을 해결하기 위해, **JP1 GPIO (`D0`: TX, `D1`: AUX)와 Timer 1 (`100 MHz` 기준 `868 tick = 8.68 µs/bit`)**을 이용한 **115200 bps 8N1 소프트웨어 UART**를 직접 구현했습니다.
+
+* **인터럽트 지연 최소화 설계**: 패킷 전체 동안 인터럽트를 막지 않고, **1바이트(10비트, `86.8 µs`) 송신 구간만 `PIE=0`**을 유지한 뒤 바이트와 바이트 사이에 **`PIE=1`을 복원**해 밀린 Timer 0 / Audio Core IRQ가 즉시 처리되도록 했습니다.
+* **E220 패킷 무결성 및 AUX 흐름 제어**: 바이트 간 공백이 E220 모듈의 패킷 분리 임계치(약 `260 µs`, 3바이트 시간)보다 짧게 유지되어 문자열 전체가 하나의 LoRa 패킷으로 송신되며, 패킷 송신 전·바이트 간 `AUX == 1` 상태를 비차단 검사해 모듈 버퍼 오버플로우를 방지합니다.
+
+---
+
+### 11.6 v2.0 최종 실보드 빌드 설정 및 인터랙티브 펌웨어 해부 문서
+
+* **Intel FPGA Monitor Program 빌드 주의사항**: 최종 v2.0 코드의 상단 주석에 명시된 대로, Monitor Program GUI 컴파일 설정에서 **`-mno-hw-mul` 및 `-mno-hw-div` 옵션을 제거**하고 빌드해야 정상 속도로 동작합니다.
+* **인터랙티브 펌웨어 해부 웹문서 ([`docs/index.html`](docs/index.html))**:
+  * 최종 실보드 코드(`de1soc_board_irq_dual_source.c`)의 실제 상수와 알고리즘을 브라우저에서 그대로 재현한 인터랙티브 기술 문서입니다.
+  * 실시간 VGA 스코프·FFT 시뮬레이션, Avalon-MM 메모리 맵, Nios II 예외 진입 6단 파이프라인·스택 프레임 스텝 실행, 링버퍼·트리거·64-pt FFT 버터플라이·Mode 2 상태머신·115200 bps SW UART 비트 파형을 직접 조작하며 확인할 수 있습니다.
+  * *(GitHub Pages 활성화 시: `https://minjung030-del.github.io/TermProject/`에서 바로 열람 가능)*
+

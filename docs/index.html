@@ -1,0 +1,975 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>DE1-SoC 스코프 펌웨어 해부</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical explainer for a microprocessor term project, read by the team and the instructor
+   IDEA the bench instrument itself: the page opens on the firmware's own VGA screen, running its real algorithms, then takes the board apart one block at a time like a datasheet
+   PICTURE a live 320x240 replica of the scope screen (same constants, trigger, fixed-point FFT, HUD), then per-section mechanisms: bus map with travelling tokens, pipeline/exception stepper, ring buffer, butterflies, UART bit frames
+   COLOUR aluminium ground, black instrument screens; the firmware's own VGA colours carry meaning: yellow = signal, green = spectrum, cyan = V1, red = trigger/limit; orange = interrupts, blue = LoRa UART
+   TYPE Geist + IBM Plex Sans KR for Korean, Geist Mono for registers and code
+   LAYOUT laptop: title + key figures across the top, scope 60% with live firmware state beside it; phone: title, scope, buttons, state */
+:root{color-scheme:light dark;--bg:light-dark(#e8e9eb,#121315);--panel:light-dark(#ffffff,#1b1c1f);--panel2:light-dark(#f4f5f6,#222326);--ink:light-dark(#111215,#ececee);--mute:light-dark(#53575e,#a3a7ae);--line:light-dark(#c6c8cc,#36383d);--irq:light-dark(#d94100,#ff6a1f);--sig:light-dark(#8f6c00,#ffd60a);--fft:light-dark(#0f7d29,#3ddc66);--cy:light-dark(#007a93,#2fd8f5);--red:light-dark(#c8180e,#ff5546);--ua:light-dark(#2a55e8,#8ba6ff);--scr:#060607}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Geist","IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip;word-break:keep-all}
+code,.mono,kbd{font-family:"Geist Mono","IBM Plex Sans KR",ui-monospace,monospace;font-size:.9em}
+code{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:0 4px;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.12;letter-spacing:-.02em;margin:0}
+h1{font-size:clamp(32px,4.4vw,50px);font-weight:700}
+h2{font-size:clamp(24px,2.8vw,34px);font-weight:700;max-width:28ch}
+h3{font-size:18px;font-weight:600;margin-top:22px}
+p{margin:.6em 0;max-width:68ch}
+a{color:inherit}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));border-top:1px solid var(--line)}
+.wrap{max-width:1240px;margin:0 auto}
+nav.chap{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:6}
+nav.chap .wrap{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+nav.chap a{flex:none;white-space:nowrap;text-decoration:none;font-size:14px;padding:12px 10px;color:var(--mute);border-bottom:2px solid transparent}
+nav.chap a:hover,nav.chap a.on{color:var(--ink);border-bottom-color:var(--irq)}
+.top{margin-bottom:24px;max-width:860px}
+.hero{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:20px;align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.bezel{background:#1d1e21;border-radius:14px;padding:14px;box-shadow:inset 0 0 0 1px #000,inset 0 2px 0 #34363a}
+.bezel canvas{display:block;width:100%;aspect-ratio:4/3;image-rendering:pixelated;background:var(--scr);border-radius:4px;cursor:none;touch-action:none}
+.bezel .lbl{display:flex;justify-content:space-between;color:#9da1a8;font:12px "Geist Mono","IBM Plex Sans KR",monospace;margin-top:8px;gap:10px;flex-wrap:wrap}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+button,select{font:inherit;font-size:15px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px 12px;min-height:40px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--irq);outline-offset:2px}
+button.on{background:var(--ink);color:var(--bg)}
+button.k{font-family:"Geist Mono","IBM Plex Sans KR",monospace;min-width:58px}
+.sl{display:grid;grid-template-columns:7.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px;margin:6px 0}
+.sl output{font-family:"Geist Mono","IBM Plex Sans KR",monospace;text-align:right;white-space:nowrap}
+input[type=range]{width:100%;accent-color:var(--irq);height:32px}
+input[type=text]{font:15px "Geist Mono","IBM Plex Sans KR",monospace;width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)}
+.state{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 14px;font-size:14px;margin:0}
+.state dt{font-family:"Geist Mono","IBM Plex Sans KR",monospace;color:var(--mute);font-size:13px;padding-top:2px}
+.state dd{margin:0;font-family:"Geist Mono","IBM Plex Sans KR",monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.log{font:12.5px/1.5 "Geist Mono","IBM Plex Sans KR",monospace;background:var(--scr);color:#cfe3ff;border-radius:7px;padding:10px;min-height:116px;overflow-x:auto;white-space:pre}
+.log .t{color:#7b8090}
+.note{font-size:13px;color:var(--mute)}
+.two{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px;align-items:start;margin-top:20px}
+.two.rev{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px}
+.scroll{overflow-x:auto}
+.fig{position:relative;min-height:300px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font-family:"Geist","IBM Plex Sans KR",sans-serif}
+svg .m{font-family:"Geist Mono","IBM Plex Sans KR",monospace}
+.chart text{paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.sysmap{min-width:940px;display:block;width:100%;height:auto}
+ol.steps{padding-left:1.2em;margin:.5em 0}
+ol.steps li{margin:.35em 0}
+.pipe{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.stg{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:8px;min-height:92px;display:flex;flex-direction:column;gap:6px}
+.stg b{font-size:13px;color:var(--mute);font-weight:500}
+.stg .ins{font:12.5px/1.3 "Geist Mono","IBM Plex Sans KR",monospace;overflow-wrap:anywhere;transition:background .2s}
+.stg.kill{border-color:var(--irq);background:color-mix(in srgb,var(--irq) 12%,var(--panel))}
+.stg.kill .ins{text-decoration:line-through;color:var(--irq)}
+.stg.vec .ins{color:var(--irq);font-weight:600}
+.stepper{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;margin-top:14px}
+.code{font:12.5px/1.55 "Geist Mono","IBM Plex Sans KR",monospace;background:var(--scr);color:#c9cdd4;border-radius:8px;padding:10px 0;overflow-x:auto;margin:0}
+.code div{padding:0 12px;white-space:pre}
+.code div.hl{background:#3a2412;color:#ffb27a;box-shadow:inset 3px 0 0 var(--irq)}
+.regs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:6px}
+.reg{border:1px solid var(--line);border-radius:7px;padding:6px 9px;background:var(--panel)}
+.reg span{display:block;font-size:12.5px;color:var(--mute)}
+.reg b{font:600 15px "Geist Mono","IBM Plex Sans KR",monospace;white-space:nowrap}
+.reg.ch{border-color:var(--irq);background:color-mix(in srgb,var(--irq) 10%,var(--panel))}
+.frame{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;margin-top:10px}
+.slot{font:11.5px/1.25 "Geist Mono","IBM Plex Sans KR",monospace;border:1px solid var(--line);border-radius:4px;padding:4px 5px;color:var(--mute);background:var(--panel)}
+.slot.f{background:color-mix(in srgb,var(--irq) 18%,var(--panel));color:var(--ink);border-color:color-mix(in srgb,var(--irq) 50%,var(--line))}
+.slot.x{background:repeating-linear-gradient(45deg,transparent 0 4px,color-mix(in srgb,var(--mute) 20%,transparent) 4px 8px)}
+.slot.gone{opacity:.45}
+.expl{min-height:5.5em}
+.bits{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));border:1px solid var(--line);border-radius:6px;overflow:hidden;font:10.5px "Geist Mono","IBM Plex Sans KR",monospace;margin:8px 0}
+.bits div{border-right:1px solid var(--line);text-align:center;padding:3px 0;color:var(--mute)}
+.bits div:last-child{border-right:0}
+.field{display:grid;gap:0;margin-bottom:4px;font-size:12.5px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.n{font-family:"Geist Mono","IBM Plex Sans KR",monospace;white-space:nowrap}
+.amap{display:grid;gap:4px}
+.amap{gap:0;border-top:1px solid var(--line)}
+.arow{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:14px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line)}
+.arow .ad{font:13px "Geist Mono","IBM Plex Sans KR",monospace;color:var(--mute);white-space:nowrap}
+.arow .blk{font-size:15px;font-weight:500}
+.arow .blk small{color:var(--mute);font-size:13.5px;font-weight:400;margin-left:8px}
+.arow.gap{padding:2px 0;border-bottom-style:dashed}
+.arow.gap .blk{color:var(--mute);font-size:12.5px;font-weight:400}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:12.5px "Geist Mono","IBM Plex Sans KR",monospace;border:1px solid var(--line);border-radius:999px;padding:3px 9px;background:var(--panel)}
+.chip.w{border-color:var(--irq)}
+.lanes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,11em) minmax(0,1fr);gap:16px;align-items:start}
+.tree{font:13px/1.7 "Geist Mono","IBM Plex Sans KR",monospace;margin:0;padding:12px 14px;border-radius:8px;background:var(--panel);border:1px solid var(--line);overflow-x:auto;white-space:pre}
+.tree .c{color:var(--mute)}
+.tree .p{color:var(--irq)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));gap:0 28px;margin-top:12px;border-top:1px solid var(--line)}
+.kv div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.kv span{font-size:13.5px;color:var(--mute)}
+.kv b{font:600 15px "Geist Mono","IBM Plex Sans KR",monospace;white-space:nowrap;text-align:right}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+footer{font-size:13px;color:var(--mute)}
+.sh{max-width:880px;margin-bottom:22px}
+.claim{font-size:18px;line-height:1.6;color:var(--ink);margin:.55em 0 0;max-width:62ch}
+.src{font-size:14px;color:var(--mute);margin:.5em 0 0}
+.keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:0 0 10px}
+.keys i,.read i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:7px;vertical-align:-1px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 25%,transparent)}
+.read{list-style:none;padding:0;margin:0 0 6px;display:grid;gap:7px;font-size:14.5px}
+.read li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 2px;align-items:baseline}
+.read b{font-weight:600;margin-right:6px}
+.hint{font-size:14px;margin:0 0 8px}
+@media(max-width:900px){.hero,.two,.two.rev,.stepper{grid-template-columns:minmax(0,1fr)}.top{grid-template-columns:minmax(0,1fr)}.lanes{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.figs{grid-template-columns:repeat(2,max-content)}.pipe{grid-template-columns:repeat(3,minmax(0,1fr))}.frame{grid-template-columns:repeat(2,minmax(0,1fr))}table{font-size:13px}th,td{padding:6px 4px}.sl{grid-template-columns:6.5em minmax(0,1fr) 4.8em}.bits{font-size:8.5px}.arow{grid-template-columns:minmax(0,1fr)}.arow .ad{padding-top:0}}
+@media(prefers-reduced-motion:reduce){.stg .ins{transition:none}}
+</style>
+
+<nav class="chap" aria-label="장 목차"><div class="wrap" id="nav">
+<a href="#scope">스코프</a><a href="#system">시스템 지도</a><a href="#cpu">Nios II · 인터럽트</a><a href="#memmap">메모리 맵</a><a href="#time">시간 예산</a><a href="#dds">DDS 출력</a><a href="#ring">링 버퍼</a><a href="#trigger">트리거</a><a href="#fft">FFT64</a><a href="#alarm">Mode 2 경보</a><a href="#uart">LoRa UART</a><a href="#input">입력</a><a href="#code">코드 지도</a>
+</div></nav>
+
+<section class="band" id="scope" style="border-top:0">
+<div class="wrap">
+<div class="top">
+<h1>DE1-SoC 오실로스코프 펌웨어 해부</h1>
+<p class="claim">Nios II가 LINE IN을 초당 8000번 받아 33 ms마다 파형과 FFT를 다시 그리고, Mode 2에서 이상이 보이면 115200 bps LoRa로 알립니다. CPU를 깨우는 인터럽트는 Timer 0과 Audio Core 두 개뿐입니다.</p>
+<p class="src">아래 화면은 실보드 버전 <code>de1soc_board_irq_dual_source.c</code>의 상수와 계산을 브라우저에서 그대로 돌립니다. 입력 신호만 가상입니다.</p>
+</div>
+<div class="hero">
+<div>
+<div class="bezel">
+<canvas id="scr" width="640" height="480" aria-label="펌웨어 VGA 화면 재현. 버튼과 커서를 직접 클릭하고 드래그할 수 있습니다."></canvas>
+<div class="lbl"><span>VGA 320×240 RGB565 + 문자 80×60</span><span id="clk">jiffies 0</span></div>
+</div>
+<div class="ctrls" aria-label="펌웨어 버튼">
+<button class="k" data-b="fu">[+F]</button><button class="k" data-b="fd">[-F]</button><button class="k" data-b="au">[+A]</button><button class="k" data-b="ad">[-A]</button><button class="k" data-b="mode">[MODE 1/2]</button><button id="play" aria-pressed="false">LINE OUT 듣기</button>
+</div>
+<div class="panel" style="margin-top:12px">
+<div class="sl"><label for="sgT">입력 신호</label><select id="sgT"><option value="saw">톱니파</option><option value="sine">사인파</option><option value="sq">구형파</option></select><span></span></div>
+<div class="sl"><label for="sgF">주파수</label><input id="sgF" type="range" min="50" max="3900" step="25" value="250"><output id="sgFo">250 Hz</output></div>
+<div class="sl"><label for="sgA">진폭</label><input id="sgA" type="range" min="0" max="480" step="5" value="350"><output id="sgAo">0.35 Vpk</output></div>
+<div class="sl"><label for="sgN">잡음</label><input id="sgN" type="range" min="0" max="40" step="1" value="4"><output id="sgNo">4 mV</output></div>
+<p class="note" style="margin:4px 0 0">화면 안의 버튼을 직접 누르고, 빨간 커서와 청록 커서를 위아래로 끌 수 있습니다.</p>
+</div>
+</div>
+<div class="panel">
+<h3 style="margin-top:0">화면 읽는 법</h3>
+<ul class="read">
+<li><i style="background:#ffe000"></i><span><b>노란 점</b>시간축 파형 221샘플, 1 px = 10 mV (<code>draw_waveform</code>)</span></li>
+<li><i style="background:#00d84a"></i><span><b>초록 막대</b>FFT 빈 32개, 한 칸 125 Hz (<code>draw_spectrum</code>)</span></li>
+<li><i style="background:#00e5ff"></i><span><b>청록 점선</b>V1 커서, 그 높이의 전압이 HUD의 V1 줄에 뜹니다</span></li>
+<li><i style="background:#ff2a1a"></i><span><b>빨간 점선</b>Mode 1은 트리거 레벨, Mode 2는 진폭 한계 LimA</span></li>
+<li><i style="background:rgb(57,61,57)"></i><span><b>오른쪽 글자</b>문자 버퍼 80×60에 쓴 HUD, 픽셀 위에 겹쳐 보입니다</span></li>
+</ul>
+<h3>펌웨어 내부 상태</h3>
+<dl class="state" id="st"></dl>
+<h3>LoRa 송신 로그 <span class="note">JP1 D0 → E220</span></h3>
+<div class="log" id="lg" aria-live="polite"></div>
+<p class="note">Mode 1은 1초, Mode 2는 2초마다 한 줄을 보냅니다. Mode 2 경보 중에는 래치된 최대 PEAK/MAG를 보내고, 송신에 성공해야 래치가 지워집니다.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="system">
+<div class="wrap">
+<div class="sh"><h2>시스템 지도</h2><p class="claim">CPU를 깨우는 장치는 Timer 0(IRQ0)과 Audio Core(IRQ6)뿐입니다. PS/2, 조이스틱, KEY0, Timer 1, JP1은 메인 루프가 직접 읽고 쓰며, 화면은 메모리처럼 주소가 붙은 VGA 버퍼에 바로 그립니다.</p><p class="src">코드: <code>interrupt_handler()</code>, <code>input_poll_pointer()</code>, <code>vga_draw_pixel()</code></p></div>
+<figure>
+<div class="keys"><span><i style="background:var(--sig)"></i>LINE IN 샘플</span><span><i style="background:var(--fft)"></i>화면 픽셀</span><span><i style="background:var(--ua)"></i>LoRa 비트</span><span><i style="background:var(--mute)"></i>폴링으로 읽는 마우스 바이트</span><span><i style="background:var(--irq)"></i>인터럽트 요청선</span></div>
+<div class="scroll panel" style="padding:10px">
+<svg class="sysmap" id="sysmap" viewBox="0 -24 1120 644" role="img" aria-label="시스템 지도. LINE IN 샘플은 코덱과 Audio Core FIFO를 거쳐 IRQ6로 메모리 링 버퍼에 들어가고, CPU가 VGA 버퍼와 JP1으로 내보냅니다.">
+<defs>
+<marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" fill="currentColor"/></marker>
+<marker id="ahO" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" fill="var(--irq)"/></marker>
+</defs>
+<g fill="none" stroke="var(--line)" stroke-width="1.5" id="sysBoxes"></g>
+<g id="sysText" fill="currentColor" font-size="13"></g>
+<g id="sysLinks" stroke="currentColor" stroke-width="1.3" fill="none" color="var(--mute)"></g>
+<line x1="640" y1="30" x2="640" y2="600" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>
+<text x="652" y="604" font-size="12.5" fill="var(--mute)">Avalon-MM 인터커넥트</text>
+<path id="irq6" d="M590 44 H606 V12 H738 V30" fill="none" stroke="var(--irq)" stroke-width="2" marker-end="url(#ahO)"/>
+<path id="irq0" d="M590 160 H616 V20 H768 V30" fill="none" stroke="var(--irq)" stroke-width="2" marker-end="url(#ahO)"/>
+<text x="650" y="6" font-size="12" fill="var(--irq)" class="m">IRQ6 (Audio)</text>
+<text x="776" y="16" font-size="12" fill="var(--irq)" class="m">IRQ0 (Timer 0)</text>
+<path id="pA" d="M180 52 H370 H640 V470 H700" fill="none"/>
+<path id="pB" d="M700 530 H640 V516 H180" fill="none"/>
+<path id="pC" d="M700 260 H640 V458 H180" fill="none"/>
+<path id="pD" d="M180 226 H640 V240 H700" fill="none"/>
+<g id="tokens"></g>
+</svg>
+</div>
+</figure>
+</div>
+</section>
+
+<section class="band" id="cpu">
+<div class="wrap">
+<div class="sh"><h2>인터럽트 진입</h2><p class="claim">IRQ가 들어오면 Nios II/f는 끝나지 않은 명령을 버리고 예외 주소 <code>0x20</code>으로 점프합니다. 그 자리의 어셈블리 스텁이 레지스터 30개를 스택에 저장하고 <code>interrupt_handler()</code>를 부른 뒤, 모두 되돌려 끊긴 명령부터 다시 실행합니다.</p><p class="src">코드: <code>the_exception</code> (파일 앞부분 <code>__asm__</code>), <code>interrupt_handler()</code>, <code>timer_isr()</code></p></div>
+<h3>파이프라인 6단 (개념도)</h3>
+<div class="pipe" id="pipe"></div>
+<div class="ctrls"><button id="pipeBtn">일시정지</button><span class="note" id="pipeNote">메인 루프의 링 버퍼 복사 명령들이 흐르고 있습니다.</span></div>
+<h3>IRQ0 한 번을 명령 단위로 따라가기</h3>
+<p class="hint">다음을 누를 때마다 한 단계씩 진행합니다. 바뀐 레지스터는 주황 테두리로, 저장된 스택 칸은 주황으로 채워집니다.</p>
+<div class="ctrls"><button id="stPrev">이전</button><button id="stNext">다음</button><button id="stAuto">자동 재생</button><span class="note mono" id="stNo"></span></div>
+<div class="stepper">
+<div>
+<div class="code" id="asm"></div>
+<p class="expl" id="stExp"></p>
+</div>
+<div>
+<div class="regs" id="regs"></div>
+<div class="note" style="margin-top:12px">스택 프레임 128바이트 (sp 기준 오프셋)</div>
+<div class="frame" id="frame"></div>
+</div>
+</div>
+<p class="note">레지스터 값은 설명을 위한 예시입니다. <code>r27(sp)</code>는 프레임 주소 자체라서 저장하지 않고, <code>r24(et)</code>는 스텁이 가장 먼저 <code>+96</code>에 저장합니다.</p>
+</div>
+</section>
+
+<section class="band" id="memmap">
+<div class="wrap">
+<div class="sh"><h2>메모리 맵</h2><p class="claim">주변장치 레지스터와 화면 버퍼는 모두 주소 하나로 읽고 씁니다. 코드는 베이스 주소를 <code>volatile uint32_t*</code>로 바꾸고 워드 오프셋을 더해 접근합니다.</p><p class="src">코드: <code>HW_REGS(base)[offset]</code>, 베이스 이름은 수업 헤더 <code>address_map_nios2.h</code></p></div>
+<div class="two">
+<div>
+<div class="amap" id="amap"></div>
+</div>
+<div class="panel">
+<h3 style="margin-top:0">레지스터 비트 탐색기</h3>
+<div class="tabs" id="rtabs"></div>
+<div id="rbody"></div>
+</div>
+</div>
+<h3>픽셀과 문자의 주소 계산</h3>
+<p class="hint">아래 화면 위로 포인터를 움직이면 그 위치의 픽셀 주소와 문자 셀 주소를 계산합니다.</p>
+<div class="two">
+<figure>
+<div class="fig" id="pxfig" style="min-height:0;aspect-ratio:4/3;max-width:560px;cursor:crosshair"></div>
+</figure>
+<div class="panel" id="pxout"></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="time">
+<div class="wrap">
+<div class="sh"><h2>시간 예산</h2><p class="claim">1 ms 타이머가 <code>g_jiffies</code> 시계를 만들고, 메인 루프는 그 시계를 보고 10 ms마다 입력을, 33 ms마다 화면을, 1~2초마다 LoRa를 처리합니다. Audio FIFO가 차면 IRQ6이 약 96샘플을 한꺼번에 퍼 옵니다.</p><p class="src">µs 단위 ISR 길이와 스냅샷 복사 시간은 사양서 추정치입니다. render_frame 길이는 측정하지 않아 시작 시점만 표시했습니다.</p></div>
+<figure>
+<div class="keys"><span><i style="background:var(--irq)"></i>PIE=0 (인터럽트 금지) 구간과 IRQ</span><span><i style="background:var(--cy)"></i>입력 폴링</span><span><i style="background:var(--ua)"></i>화면 그리기</span></div>
+<div class="panel scroll" style="padding:8px"><div class="fig" id="tl" style="min-width:720px;min-height:290px"></div></div>
+</figure>
+<h3>LoRa 바이트 송신 확대 (0 ~ 600 µs)</h3>
+<p>바이트 하나(10비트, 86.8 µs) 동안만 PIE=0입니다. 바이트 사이에는 PIE=1로 돌아가 밀린 IRQ가 바로 처리됩니다. 이 공백이 E220이 패킷을 끊는 약 260 µs(3바이트 시간)보다 짧아서 문장 전체가 LoRa 패킷 하나로 나갑니다.</p>
+<figure>
+<div class="panel scroll" style="padding:8px"><div class="fig" id="tlz" style="min-width:720px;min-height:250px"></div></div>
+</figure>
+</div>
+</section>
+
+<section class="band" id="dds">
+<div class="wrap">
+<div class="sh"><h2>DDS 함수발생기</h2><p class="claim">Mode 1의 LINE OUT은 곱셈 없이 덧셈으로 주파수를 만듭니다. 샘플마다(125 µs) 32비트 위상에 <code>phase_inc</code>를 더하고, 위상의 상위 5비트(<code>phase &gt;&gt; 27</code>)로 32칸 사인 표를 읽습니다.</p><p class="src">코드: <code>audio_isr()</code>의 출력 루프, <code>SINE_LUT[32]</code>, main의 <code>g_dac_phase_inc</code> 계산</p></div>
+<div class="two">
+<div class="panel">
+<div class="sl"><label for="dF">주파수</label><input id="dF" type="range" min="0" max="3500" step="250" value="1000"><output id="dFo"></output></div>
+<div class="sl"><label for="dL">레벨</label><input id="dL" type="range" min="0" max="5" step="1" value="5"><output id="dLo"></output></div>
+<div class="ctrls"><button id="dAl" aria-pressed="false">Mode 2 경보음으로 보기</button><button id="dPlay">이 출력 듣기</button></div>
+<div class="kv" id="dkv"></div>
+<h3>DAC로 나가는 64샘플 (8 ms)</h3>
+<div class="fig" id="dplot" style="min-height:200px"></div>
+</div>
+<figure>
+<h3 style="margin-top:0">위상 바퀴</h3>
+<p class="hint">32칸 하나가 LUT 인덱스 하나입니다. 바늘은 한 샘플에 <code>phase_inc / 2³²</code> 바퀴씩 돌고(느리게 재생), 진하게 칠한 칸이 방금 읽힌 인덱스입니다.</p>
+<div class="fig" id="dwheel" style="min-height:0;aspect-ratio:1;max-width:440px;margin:0 auto"></div>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="band" id="ring">
+<div class="wrap">
+<div class="sh"><h2>링 버퍼와 스냅샷</h2><p class="claim">오디오 ISR은 링 버퍼에 쓰기만 하고, 메인 루프는 33 ms마다 가장 최근 477샘플을 통째로 복사해서 씁니다.</p><p class="src">코드: <code>audio_isr()</code>, <code>capture_snapshot()</code></p></div>
+<div class="two rev">
+<figure>
+<div class="fig" id="ringfig" style="min-height:0;aspect-ratio:1;max-width:460px;margin:0 auto"></div>
+</figure>
+<div>
+<p>바깥 고리가 <code>g_adc_ring[1024]</code>이고(50배 느리게 재생), 주황 바늘이 쓰기 위치입니다. 바늘은 IRQ6이 올 때마다 약 96샘플씩 한꺼번에 점프합니다.</p>
+<p>오디오 ISR은 FIFO에 쌓인 왼쪽 채널 샘플을 <code>g_adc_ring[g_adc_total &amp; 1023]</code>에 쓰고 <code>g_adc_total</code>을 올립니다. 1024가 2의 거듭제곱이라 나머지 연산 대신 AND 마스크 한 번이면 됩니다.</p>
+<p><code>capture_snapshot()</code>은 PIE=0 상태(약 25~35 µs)에서 가장 최근 477샘플을 오래된 것부터 <code>snap[]</code>에 복사합니다. 복사 도중 ISR이 끼어들어 버퍼가 바뀌는 일을 막아, 한 프레임 안의 파형과 FFT가 같은 순간의 데이터를 쓰게 합니다.</p>
+<div class="legend"><span><i style="background:var(--mute)"></i>트리거 탐색 창 257샘플 (snap[0..256])</span><span><i style="background:var(--sig)"></i>화면 표시 221샘플 (Mode 2·AUTO 위치)</span><span><i style="background:var(--fft)"></i>FFT 입력 최신 64샘플</span><span><i style="background:var(--irq)"></i>쓰기 위치</span></div>
+<p class="note">477 = 트리거 탐색 256 + 표시 221. 트리거가 snap[256]에서 걸려도 그 뒤 221샘플이 남도록 만든 길이입니다. 부팅 직후 아직 없는 과거 샘플은 0으로 채웁니다(<code>total &gt; age ? … : 0</code>).</p>
+<div class="kv" id="ringkv"></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="trigger">
+<div class="wrap">
+<div class="sh"><h2>상승 에지 트리거</h2><p class="claim">Mode 1은 snap[0..256]에서 상승 에지를 찾아 파형이 화면에 멈춰 보이게 합니다. 신호가 기준보다 15 mV 아래로 한 번 내려가야 장전(armed)되고, 그다음 기준 이상이 되는 첫 샘플에서 화면이 시작합니다. 못 찾으면 AUTO로 snap[256]부터 그립니다.</p><p class="src">코드: <code>find_rising_edge()</code>, <code>TRIG_HYST_MV = 15</code></p></div>
+<div class="two">
+<figure><div class="keys"><span><i style="background:var(--red)"></i>트리거 레벨 (실선), 장전 임계 (점선)</span><span><i style="background:var(--sig)"></i>신호, 노란 띠는 화면에 그릴 221샘플</span><span><i style="background:var(--mute)"></i>탐색 창 snap[0..256]</span></div><div class="fig chart" id="trfig" style="min-height:320px"></div><p id="trcap" hidden></p></figure>
+<div class="panel">
+<div class="sl"><label for="trL">트리거 레벨</label><input id="trL" type="range" min="-460" max="460" step="10" value="0"><output id="trLo"></output></div>
+<div class="sl"><label for="trN">잡음</label><input id="trN" type="range" min="0" max="40" step="1" value="14"><output id="trNo"></output></div>
+<div class="sl"><label for="trF">주파수</label><input id="trF" type="range" min="100" max="1000" step="10" value="250"><output id="trFo"></output></div>
+<div class="ctrls"><button id="trNew">새 프레임</button></div>
+<div class="kv" id="trkv"></div>
+<p>잡음을 키운 뒤 새 프레임을 몇 번 눌러 보세요. 히스테리시스 없이 기준을 처음 넘은 지점(회색 마름모)이 잡음 위에서 잘못 잡히는 경우가 생기고, 펌웨어의 장전 방식은 계속 같은 상승 구간을 잡습니다.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="fft">
+<div class="wrap">
+<div class="sh"><h2>64점 FFT</h2><p class="claim">최신 64샘플을 정수 그대로 6단 버터플라이에 넣고, 단마다 스케일을 줄이지 않습니다. 곱셈은 Q2.14 트위들뿐이고, 결과는 125 Hz 간격의 빈 32개(0~3.875 kHz)로 화면에 막대가 됩니다.</p><p class="src">코드: <code>fixed_fft_64()</code>, <code>get_magnitude()</code>, <code>fft_mag_to_mv()</code>, <code>draw_spectrum()</code></p></div>
+<div class="two">
+<div>
+<div class="panel">
+<div class="sl"><label for="fT">신호</label><select id="fT"><option value="sine">사인파</option><option value="sq">구형파</option><option value="saw">톱니파</option></select><span></span></div>
+<div class="sl"><label for="fF">주파수</label><input id="fF" type="range" min="0" max="3900" step="25" value="1000"><output id="fFo"></output></div>
+<div class="sl"><label for="fA">진폭</label><input id="fA" type="range" min="0" max="480" step="5" value="300"><output id="fAo"></output></div>
+<div class="sl"><label for="fN">잡음</label><input id="fN" type="range" min="0" max="40" step="1" value="0"><output id="fNo"></output></div>
+</div>
+<figure style="margin-top:14px"><p id="fcap" class="hint"></p><div class="fig chart" id="ffig" style="min-height:300px"></div></figure>
+</div>
+<div>
+<div class="kv" id="fkv" style="margin-top:0"></div>
+<h3>크기 근사: √(re² + im²) 대신 덧셈과 시프트</h3>
+<p><code>hi + (lo&gt;&gt;2) + (lo&gt;&gt;3)</code>는 큰 쪽에 작은 쪽의 0.375배를 더합니다. 오차는 −2.8% ~ +6.8%입니다. 아래 표는 위 신호의 상위 빈에서 근사값과 정확값을 비교합니다.</p>
+<div class="scroll"><table id="ftab"></table></div>
+<h3>mV 환산이 <code>&gt;&gt; 20</code>인 이유</h3>
+<p>진폭 A(코드값)의 사인은 해당 빈에서 |X| = 64/2 × A = 32A가 됩니다. A를 mV로 바꾸면 <code>A × 1414 / 32768</code>이므로, |X| × 1414 / (32 × 32768) = |X| × 1414 / 2²⁰입니다.</p>
+</div>
+</div>
+<h3>버터플라이 구조 (8점 축소판)</h3>
+<p>입력을 비트 반전 순서로 섞은 뒤, 각 단에서 짝 (i, i+half)을 더하고 뺍니다. 아래쪽 가지에는 트위들 W를 곱합니다. 64점은 같은 모양으로 6단이고 버터플라이 32개 × 6단 = 192번 계산합니다.</p>
+<figure><div class="panel scroll"><svg id="bfly" viewBox="0 0 900 330" style="min-width:640px;width:100%;display:block" role="img" aria-label="8점 FFT 버터플라이. 비트 반전 순서 입력이 3단을 거쳐 자연 순서 출력이 됩니다."></svg></div>
+</figure>
+</div>
+</section>
+
+<section class="band" id="alarm">
+<div class="wrap">
+<div class="sh"><h2>Mode 2 경보</h2><p class="claim">경보음은 마지막 이상 프레임에서 2초 뒤 꺼지지만, 이상 기록(래치)은 LoRa 송신이 성공해야 지워집니다. 매 프레임 <code>peak_hz &gt; LimF</code>면 OVER_FREQ, <code>Mag ≥ LimA</code>면 OVER_AMP 플래그가 서고, 래치는 그동안의 최대 PEAK/MAG를 기억해 다음 패킷에 실어 보냅니다.</p><p class="src">코드: <code>update_mode2_alarm()</code>, <code>uart_poll_tx()</code>. 그림은 실보드 기준이고, CPulator 버전은 홀드가 끝날 때 래치도 함께 지웁니다.</p></div>
+<div class="two">
+<figure>
+<div class="panel"><svg id="fsm" viewBox="0 0 620 360" style="width:100%;display:block" role="img" aria-label="Mode 2 상태 머신: 정상, 경보 중, 홀드 만료 래치 유지 세 상태와 전이 조건"></svg></div>
+</figure>
+<div class="panel">
+<p class="hint">주입 버튼을 켜고 끄면 왼쪽 상태도에서 현재 상태가 진하게 바뀌고, 2초마다 나가는 패킷이 아래에 찍힙니다.</p>
+<div class="ctrls" style="margin-top:0"><button id="aFreq" aria-pressed="false">OVER_FREQ 주입</button><button id="aAmp" aria-pressed="false">OVER_AMP 주입</button><button id="aReset">처음부터</button></div>
+<div class="kv" id="akv"></div>
+<div class="fig chart" id="astrip" style="min-height:170px;margin-top:10px"></div>
+<div class="log" id="alog" style="min-height:90px;margin-top:10px"></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="uart">
+<div class="wrap">
+<div class="sh"><h2>LoRa 소프트웨어 UART</h2><p class="claim">보드에 쓸 수 있는 하드웨어 UART가 없어서, 펌웨어가 JP1 D0 핀을 8.68 µs마다 직접 바꿔 115200 bps 신호를 만듭니다. 비트 시간은 Timer 1의 TO 플래그(868 tick)로 맞추고, 형식은 8N1(시작 0, 데이터 8비트 LSB 먼저, 정지 1)입니다.</p><p class="src">코드: <code>uart_tx_byte()</code>, <code>uart_tx_packet()</code>, <code>uart_poll_tx()</code></p></div>
+<div class="panel">
+<div class="sl" style="grid-template-columns:7.5em minmax(0,1fr)"><label for="uTxt">보낼 문자열</label><input id="uTxt" type="text" maxlength="72" value="[MODE2] [OK] SRC=LINE IN PEAK=0.25kHz MAG=0.35V\r\n"></div>
+<div class="ctrls"><button id="uGrab">스코프 최신 패킷 가져오기</button><span class="note">\r \n은 제어 문자로 바꿔 보냅니다.</span></div>
+<div class="kv" id="ukv"></div>
+</div>
+<figure style="margin-top:14px">
+<div class="keys"><span><i style="background:var(--ua)"></i>TX 선 (앞의 8바이트)</span><span><i style="background:var(--irq)"></i>PIE=0 구간, S 시작 비트</span><span><i style="background:var(--fft)"></i>P 정지 비트</span><span><i style="background:var(--ink)"></i>바이트 사이 AUX 확인</span></div>
+<div class="panel scroll" style="padding:8px"><svg id="uwave" role="img" aria-label="UART 비트 파형" style="display:block"></svg></div>
+</figure>
+</div>
+</section>
+
+<section class="band" id="input">
+<div class="wrap">
+<div class="sh"><h2>포인터 입력</h2><p class="claim">마우스, 조이스틱, KEY0을 10 ms마다 읽어 화면 포인터 하나로 합칩니다. 이동량은 더하고, 클릭은 <code>KEY0 || 마우스 왼쪽</code>으로 합칩니다.</p><p class="src">코드: <code>ps2_drain_packets()</code>, <code>joystick_poll()</code>, <code>key0_debounce()</code>, <code>input_poll_pointer()</code></p></div>
+<div class="two">
+<div class="panel">
+<h3 style="margin-top:0">PS/2 마우스 3바이트 패킷</h3>
+<div class="sl"><label for="mX">dx</label><input id="mX" type="range" min="-255" max="255" step="1" value="200"><output id="mXo"></output></div>
+<div class="sl"><label for="mY">dy (위가 +)</label><input id="mY" type="range" min="-255" max="255" step="1" value="-30"><output id="mYo"></output></div>
+<div class="ctrls" style="margin-top:2px"><button id="mL" aria-pressed="true" class="on">왼쪽 버튼 눌림</button></div>
+<div id="ps2out"></div>
+</div>
+<div>
+<div class="panel">
+<h3 style="margin-top:0">조이스틱: 데드존 ±512, 384마다 1단계, 최대 4 px</h3>
+<div class="fig chart" id="joy" style="min-height:220px"></div>
+<div class="sl"><label for="jV">ADC 값</label><input id="jV" type="range" min="0" max="4095" step="1" value="3400"><output id="jVo"></output></div>
+<p class="note" id="joyTxt"></p>
+</div>
+<div class="panel" style="margin-top:14px">
+<h3 style="margin-top:0">KEY0 디바운스 20 ms</h3>
+<div class="fig chart" id="key" style="min-height:170px"></div>
+<p class="note">10 ms 폴링마다 원시 값을 읽고, 바뀌면 후보와 시각을 기록합니다. 후보가 20 ms 이상 유지돼야 눌림 상태로 받아들입니다. 그래서 채터링은 사라지지만 반응은 20~30 ms 늦습니다. 클릭은 <code>KEY0 || PS2_L</code>로 합칩니다.</p>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="code">
+<div class="wrap">
+<div class="sh"><h2>코드 지도</h2><p class="claim">메인 루프와 ISR은 서로의 함수를 부르지 않고, 가운데 칸의 volatile 전역 변수로만 값을 주고받습니다. 여러 워드를 한 번에 읽어야 하는 스냅샷과 타이밍이 깨지면 안 되는 UART 1바이트만 PIE=0으로 막습니다.</p><p class="src">두 파일: <code>src/de1soc_board_irq_dual_source.c</code>, <code>src/de1soc_cpulator_irq_dual_source.c</code></p></div>
+<div class="lanes">
+<div><h3 style="margin-top:0">메인 문맥 (PIE=1)</h3>
+<pre class="tree">main()
+├ reset_app_state()
+├ codec_init()     <span class="c">I2C로 WM8731 설정</span>
+├ ps2_init() · joystick_init() · uart_init()
+├ gui_init()
+├ timer_init() · audio_init()
+└ while (1)
+  ├ input_poll_pointer()     <span class="c">10 ms</span>
+  │ ├ ps2_drain_packets()
+  │ ├ joystick_poll()
+  │ └ key0_debounce()
+  ├ handle_gui_interaction()
+  │ ├ handle_button_click()
+  │ └ handle_cursor_drag()
+  ├ g_dac_phase_inc 재계산  <span class="c">주파수 바뀔 때</span>
+  ├ render_frame()           <span class="c">33 ms</span>
+  │ ├ <span class="p">capture_snapshot()  PIE=0</span>
+  │ ├ find_rising_edge()
+  │ ├ draw_waveform()
+  │ ├ draw_spectrum() → fixed_fft_64()
+  │ ├ update_mode2_alarm()
+  │ ├ update_hud_text()
+  │ └ draw_cursors()
+  └ uart_poll_tx()           <span class="c">1 s / 2 s</span>
+    └ uart_tx_packet()
+      └ <span class="p">uart_tx_byte()  PIE=0</span></pre></div>
+<div><h3 style="margin-top:0">공유 상태</h3>
+<p class="note" style="margin-top:4px">ISR이 씀</p>
+<div class="chips"><span class="chip w">g_jiffies</span><span class="chip w">g_adc_ring[1024]</span><span class="chip w">g_adc_total</span><span class="chip w">g_audio_phase</span></div>
+<p class="note">메인이 쓰고 ISR이 읽음</p>
+<div class="chips"><span class="chip">g_op_mode</span><span class="chip">g_dac_phase_inc</span><span class="chip">g_amp_level</span><span class="chip">g_alarm_active</span></div>
+</div>
+<div><h3 style="margin-top:0">인터럽트 문맥 (PIE=0)</h3>
+<pre class="tree"><span class="p">the_exception @ 0x20</span>  <span class="c">asm</span>
+└ interrupt_handler()
+  ├ timer_isr()     <span class="c">IRQ0, 1 ms</span>
+  │   TO 클리어, g_jiffies++
+  └ audio_isr()     <span class="c">IRQ6</span>
+      FIFO → g_adc_ring
+      DDS/경보음 → FIFO</pre></div>
+</div>
+<h3>실보드 버전과 CPulator 버전의 차이</h3>
+<div class="scroll"><table>
+<thead><tr><th>항목</th><th>실보드</th><th>CPulator</th></tr></thead>
+<tbody>
+<tr><td>벡터</td><td><code>.reset</code>(→ _start) + <code>.exceptions</code></td><td><code>.exceptions</code>만, 리셋은 CPulator crt0</td></tr>
+<tr><td>헤더</td><td>수업 헤더 2개 <code>#include</code></td><td>단일 파일이라 같은 이름으로 복사</td></tr>
+<tr><td>코덱</td><td>I2C로 WM8731 설정, 실패하면 정지</td><td>설정 없음 (AV Config 미매핑)</td></tr>
+<tr><td>화면 배율</td><td>10 mV/px (0.25 V/div)</td><td>20 mV/px (0.50 V/div)</td></tr>
+<tr><td>포인터</td><td>조이스틱 + KEY0 + PS/2, 10 ms 폴링</td><td>PS/2만, 루프마다 2포트 폴링</td></tr>
+<tr><td>PS/2 이동 부호</td><td>상태 바이트 부호 비트로 9비트 해석, y 반전</td><td><code>(int8_t)</code> 캐스트, y 그대로</td></tr>
+<tr><td>LoRa</td><td>SW UART + AUX</td><td>없음 (<code>LoRa : SIM OFF</code>)</td></tr>
+<tr><td>홀드 만료</td><td>소리만 끔, 래치는 송신 성공까지 유지</td><td>소리와 래치를 함께 지움</td></tr>
+</tbody></table></div>
+<footer style="margin-top:24px"><p>출처: <code>src/de1soc_board_irq_dual_source.c</code>, <code>src/de1soc_cpulator_irq_dual_source.c</code>, <code>spec/spec_v2_final.md</code>. 화면, DDS, 트리거, FFT, UART, PS/2, 디바운스 계산은 펌웨어 코드를 JavaScript로 옮겨 그대로 실행합니다. 시간 예산의 µs 수치는 사양서 추정치이고, 레지스터 값 예시와 파이프라인 그림은 개념도입니다.</p></footer>
+</div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NS='http://www.w3.org/2000/svg';
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const COS=[16384,16305,16069,15679,15137,14449,13623,12665,11585,10394,9102,7723,6270,4756,3196,1606,0,-1606,-3196,-4756,-6270,-7723,-9102,-10394,-11585,-12665,-13623,-14449,-15137,-15679,-16069,-16305];
+const SIN=[0,1606,3196,4756,6270,7723,9102,10394,11585,12665,13623,14449,15137,15679,16069,16305,16384,16305,16069,15679,15137,14449,13623,12665,11585,10394,9102,7723,6270,4756,3196,1606];
+const LUT=[0,7,13,19,25,29,32,35,35,35,32,29,25,19,13,7,0,-7,-13,-19,-25,-29,-32,-35,-35,-35,-32,-29,-25,-19,-13,-7];
+const ARROW=[[1,0,0,0,0,0,0,0],[1,1,0,0,0,0,0,0],[1,2,1,0,0,0,0,0],[1,2,2,1,0,0,0,0],[1,2,2,2,1,0,0,0],[1,2,1,1,0,0,0,0],[1,1,0,1,1,0,0,0],[1,0,0,0,1,1,0,0]];
+const pcmToMv=p=>(p*1414)>>15;
+const mvToPcm=mv=>clamp(Math.round(mv*32768/1414),-32768,32767);
+const hash=n=>{let h=(n*2654435761)>>>0;h^=h>>>15;h=Math.imul(h,2246822519)>>>0;h^=h>>>13;return h/4294967296};
+function fft64(re,im){
+  let j=0;
+  for(let i=0;i<63;i++){if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}let k=32;while(k<=j){j-=k;k>>=1}j+=k}
+  for(let len=2;len<=64;len<<=1){const half=len>>1,step=64/len;
+    for(let i=0;i<64;i+=len)for(let q=0;q<half;q++){const k=q*step,wr=COS[k],wi=SIN[k],xr=re[i+q+half],xi=im[i+q+half],ur=re[i+q],ui=im[i+q];
+      const tr=Math.floor((xr*wr+xi*wi)/16384),ti=Math.floor((xi*wr-xr*wi)/16384);
+      re[i+q]=ur+tr;im[i+q]=ui+ti;re[i+q+half]=ur-tr;im[i+q+half]=ui-ti}}
+}
+const magA=(r,i)=>{const a=Math.abs(r),b=Math.abs(i),hi=Math.max(a,b),lo=Math.min(a,b);return hi+Math.floor(lo/4)+Math.floor(lo/8)};
+const magMv=m=>Math.floor(m*1414/1048576);
+const xx=m=>{let v=Math.floor((m+5)/10);if(v>999)v=999;return Math.floor(v/100)+'.'+(Math.floor(v/10)%10)+(v%10)};
+const wave=(type,ph)=>{const f=ph-Math.floor(ph);return type==='sine'?Math.sin(2*Math.PI*f):type==='sq'?(f<.5?1:-1):2*f-1};
+const phaseInc=f=>Number((BigInt(f)<<32n)/8000n);
+const hex=(v,d=8)=>'0x'+(v>>>0).toString(16).toUpperCase().padStart(d,'0');
+const svgEl=(tag,a,parent)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(parent)parent.appendChild(e);return e};
+const observe=(el,fn)=>{const ro=new ResizeObserver(()=>{if(!el.clientWidth)return;try{fn()}catch(e){console.error(e)}});ro.observe(el);return ro};
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+/* ---------------- Hero: firmware VGA emulator ---------------- */
+const scope=(()=>{
+  const cv=$('scr'),cx=cv.getContext('2d');
+  const S={mode:1,gen:0,lvl:0,limF:1500,trigY:64,limY:39,v1Y:40,alarm:0,hold:0,lat:0,latP:0,latM:0,liveP:0,liveM:0,trig:0,start:256,maxBin:1,pk:0,wy:new Array(221).fill(64),bars:new Array(32).fill(0),uartLast:0,log:[],frames:0};
+  const sig={type:'saw',f:250,a:350,n:4};
+  const ring=new Int16Array(1024);let total=0;const t0=performance.now();let lastR=-1e9;
+  const M={x:160,y:120,btn:0,in:0,dT:0,dV:0};
+  const jiff=()=>Math.floor(performance.now()-t0);
+  const BTN={fu:[246,14,276,23],fd:[284,14,314,23],au:[246,26,276,35],ad:[284,26,314,35],mode:[246,208,314,221]};
+  const inR=(r,x,y)=>x>=r[0]&&x<=r[2]&&y>=r[1]&&y<=r[3];
+  const redY=()=>S.mode===1?S.trigY:S.limY;
+  function produce(){const target=Math.floor((performance.now()-t0)*8);if(target-total>4096)total=target-1024;
+    while(total<target){const mv=sig.a*wave(sig.type,total*sig.f/8000)+(hash(total)*2-1)*sig.n;ring[total&1023]=mvToPcm(mv);total++}}
+  function action(b){
+    const m1=S.mode===1;
+    if(b==='fu'){if(m1){if(S.gen+250<=3500)S.gen+=250}else if(S.limF+250<=3500)S.limF+=250}
+    else if(b==='fd'){if(m1)S.gen=S.gen>=250?S.gen-250:0;else S.limF=S.limF>=500?S.limF-250:250}
+    else if(b==='au'){if(m1){if(S.lvl<5)S.lvl++}else S.limY=clamp(S.limY-5,18,63)}
+    else if(b==='ad'){if(m1){if(S.lvl>0)S.lvl--}else S.limY=clamp(S.limY+5,18,63)}
+    else if(b==='mode'){const now=jiff();S.alarm=0;S.hold=now;S.lat=0;S.latP=0;S.latM=0;S.uartLast=now;M.dT=0;S.mode=m1?2:1}
+    audio.refresh();
+  }
+  function sendLora(now){
+    const flags=S.mode===2?S.lat:0;const p=flags?S.latP:S.liveP,m=flags?S.latM:S.liveM;
+    let s=S.mode===1?'[MODE1]':flags?'[MODE2] [ALERT!]':'[MODE2] [OK]';
+    s+=' SRC=LINE IN PEAK='+xx(p)+'kHz MAG='+xx(m)+'V';
+    if(flags)s+=' '+((flags&3)===3?'OVER_FREQ|OVER_AMP':(flags&1)?'OVER_FREQ':'OVER_AMP');
+    S.log.unshift({t:now,s});if(S.log.length>7)S.log.pop();
+    S.uartLast=now;if(flags){S.lat=0;S.latP=0;S.latM=0}
+  }
+  function render(){
+    const now=jiff();const snap=new Int16Array(477);
+    for(let j=0;j<477;j++){const age=476-j;snap[j]=total>age?ring[(total-1-age)&1023]:0}
+    let start=256,trig=0;
+    if(S.mode===1&&total>=477){const tmv=(64-S.trigY)*10,arm=tmv-15;let armed=0;
+      for(let i=0;i<=256;i++){const mv=pcmToMv(snap[i]);if(!armed){if(mv<arm)armed=1}else if(mv>=tmv){start=i;trig=1;break}}}
+    let tp=0;for(let i=0;i<221;i++){const mv=pcmToMv(snap[start+i]);const a=Math.abs(mv);if(a>tp)tp=a;S.wy[i]=clamp(64-Math.trunc(mv/10),15,113)}
+    const re=new Array(64),im=new Array(64).fill(0);for(let i=0;i<64;i++)re[i]=snap[413+i];fft64(re,im);
+    let mb=1,pk=0;for(let b=0;b<32;b++){let mv=0;if(total>=64){mv=magMv(magA(re[b],im[b]));if(b>0&&mv>pk){pk=mv;mb=b}}S.bars[b]=Math.min(Math.floor(mv/5),85)}
+    const peak=total>=64&&pk>=15?mb*125:0;
+    S.liveP=peak;S.liveM=tp;S.trig=trig;S.start=start;S.maxBin=mb;S.pk=pk;S.frames++;
+    if(S.mode===2){let fl=0;if(peak>S.limF)fl|=1;if(tp>=(64-S.limY)*10)fl|=2;
+      if(fl){S.hold=now+2000;if(!S.alarm){S.alarm=1;audio.refresh()}S.lat|=fl;if(peak>S.latP)S.latP=peak;if(tp>S.latM)S.latM=tp}
+      else if(S.alarm&&now-S.hold>=0){S.alarm=0;audio.refresh()}}
+    draw();panel(now);
+  }
+  const GRAY='rgb(57,61,57)',GRID='rgb(33,32,33)';
+  const px=(x,y,c)=>{cx.fillStyle=c;cx.fillRect(x*2,y*2,2,2)};
+  const rect=(x,y,w,h,c)=>{cx.fillStyle=c;cx.fillRect(x*2,y*2,w*2,h*2)};
+  const box=(r,c)=>{rect(r[0],r[1],r[2]-r[0]+1,1,c);rect(r[0],r[3],r[2]-r[0]+1,1,c);rect(r[0],r[1],1,r[3]-r[1]+1,c);rect(r[2],r[1],1,r[3]-r[1]+1,c)};
+  function txt(col,row,s){cx.save();cx.scale(1.45,1);for(let i=0;i<s.length;i++)if(s[i]!==' ')cx.fillText(s[i],((col+i)*8+.6)/1.45,row*8);cx.restore()}
+  function draw(){
+    rect(0,0,240,240,'#000');rect(240,0,80,240,GRAY);
+    for(let y=14;y<=114;y+=25)for(let x=15;x<=235;x+=27)px(x,y,GRID);
+    for(let y=140;y<=228;y+=20)for(let x=25;x<=235;x+=36)px(x,y,GRID);
+    rect(15,14,221,1,'#fff');rect(15,119,221,1,'#fff');rect(15,228,221,1,'#fff');rect(15,14,1,215,'#fff');rect(235,14,1,215,'#fff');rect(16,224,219,1,'#fff');
+    for(const k in BTN)box(BTN[k],'#0ff');
+    for(let b=0;b<32;b++){const h=S.bars[b];if(h>0)rect(25+b*6,224-h,4,h,'#0f0')}
+    for(let i=0;i<221;i++)px(15+i,S.wy[i],'#ff0');
+    for(let x=16;x<235;x+=4)px(x,S.v1Y,'#0ff');
+    const ry=redY();for(let x=16;x<235;x+=8)px(x,ry,'#f00');
+    px(236,ry,'#f00');px(237,ry-1,'#f00');px(237,ry+1,'#f00');px(238,ry-2,'#f00');px(238,ry+2,'#f00');
+    if(M.in)for(let r=0;r<8;r++)for(let c=0;c<8;c++){const t=ARROW[r][c];if(t)px(M.x+c,M.y+r,t===1?'#000':'#fff')}
+    cx.fillStyle='#fff';cx.font="600 8px 'Geist Mono',monospace";cx.textBaseline='top';
+    const m1=S.mode===1;
+    txt(1,1,m1?'[MODE1] LINE IN  8kS/s  0.25V/div  FFT64':'[MODE2] ALERT    8kS/s  0.25V/div  FFT64');
+    txt(61,2,m1?'=== AUDIO GEN ===':'=== ALERT CFG ===');
+    txt(63,4,'[+F]');txt(72,4,'[-F]');txt(63,7,'[+A]');txt(72,7,'[-A]');
+    if(m1){txt(61,10,'Freq: '+xx(S.gen)+' kHz');txt(61,12,'Level: '+S.lvl+'/5');txt(61,30,S.trig?'State: TRIG':'State: AUTO')}
+    else{txt(61,10,'LimF: '+xx(S.limF)+' kHz');txt(61,12,'LimA: '+xx((64-S.limY)*10)+' Vpk');txt(61,30,S.alarm?'State: ALERT!':'State: OK')}
+    txt(61,15,'=== SPECTRUM ===');txt(61,17,'Peak: '+xx(S.liveP)+' kHz');txt(61,19,'Mag : '+xx(S.liveM)+' Vpk');txt(61,21,'Span: 4.00 kHz');
+    const v=(64-S.v1Y)*10;txt(61,23,'V1  : '+(v<0?'-':'+')+xx(Math.abs(v))+' Vpk');
+    txt(61,26,'=== STATUS ===');txt(61,28,m1?'Mode: MODE 1':'Mode: MODE 2');txt(61,32,'Input: JOY+PS2');txt(61,34,'Codec: OK');txt(61,36,M.btn?'KEY0 : DOWN':'KEY0 : UP');txt(61,38,'LoRa : READY');txt(64,53,'[MODE 1/2]');
+  }
+  const stEl=$('st');const rows=[['g_op_mode'],['g_jiffies'],['g_adc_total'],['쓰기 위치'],['트리거'],['max_bin'],['peak_hz'],['time_peak_mv'],['g_dac_phase_inc'],['g_alarm_active'],['g_latched_flags'],['다음 LoRa']];
+  stEl.innerHTML=rows.map((r,i)=>'<dt>'+r[0]+'</dt><dd id="sv'+i+'"></dd>').join('');
+  const sv=rows.map((_,i)=>$('sv'+i));
+  function panel(now){
+    const f=S.lat;
+    const vals=[S.mode===1?'OP_MODE_1 (계측기 + 발생기)':'OP_MODE_2 (이상 감지)',String(now),String(total),(total&1023)+' / 1024',S.mode===1?(S.trig?'TRIG  start_idx='+S.start:'AUTO  start_idx=256'):'최신 221샘플',S.maxBin+'  ('+S.maxBin*125+' Hz, '+S.pk+' mV)',S.liveP+' Hz'+(S.liveP===0?'  (15 mV 미만, 차단)':''),S.liveM+' mV',hex(phaseInc(S.gen))+'  ('+S.gen+' Hz)',S.mode===2?(S.alarm?'1  홀드 '+Math.max(0,S.hold-now)+' ms':'0'):'—',S.mode===2?(f?((f&1?'OVER_FREQ ':'')+(f&2?'OVER_AMP':'')).trim():'0'):'—',Math.max(0,(S.mode===1?1000:2000)-(now-S.uartLast))+' ms'];
+    vals.forEach((v,i)=>{if(sv[i].textContent!==v)sv[i].textContent=v});
+    const lg=$('lg');lg.textContent='';
+    if(!S.log.length)lg.textContent='첫 패킷을 기다리는 중…';
+    S.log.forEach(e=>{const t=document.createElement('span');t.className='t';t.textContent=(e.t/1000).toFixed(1).padStart(6)+'s  ';lg.appendChild(t);lg.appendChild(document.createTextNode(e.s+'\n'))});
+    $('clk').textContent='jiffies '+now;
+  }
+  function pos(e){const r=cv.getBoundingClientRect();M.x=clamp(Math.floor((e.clientX-r.left)/r.width*320),0,312);M.y=clamp(Math.floor((e.clientY-r.top)/r.height*240),0,232)}
+  function drag(){if(M.dT){if(S.mode===1)S.trigY=clamp(M.y,18,110);else S.limY=clamp(M.y,18,63)}else if(M.dV)S.v1Y=clamp(M.y,18,110)}
+  cv.addEventListener('pointerdown',e=>{pos(e);M.in=1;cv.setPointerCapture(e.pointerId);M.btn=1;
+    for(const k in BTN)if(inR(BTN[k],M.x,M.y)){action(k);break}
+    const ry=redY();if(M.x>=223&&M.x<=247&&M.y>=ry-8&&M.y<=ry+8)M.dT=1;else if(M.x>=15&&M.x<=235&&M.y>=S.v1Y-6&&M.y<=S.v1Y+6)M.dV=1;drag()});
+  cv.addEventListener('pointermove',e=>{pos(e);M.in=1;if(M.btn)drag()});
+  cv.addEventListener('pointerup',()=>{M.btn=0;M.dT=0;M.dV=0});
+  cv.addEventListener('pointerleave',()=>{if(!M.btn)M.in=0});
+  document.querySelectorAll('[data-b]').forEach(b=>b.addEventListener('click',()=>action(b.dataset.b)));
+  const bind=(id,out,fmt,key)=>{const el=$(id);const f=()=>{sig[key]=+el.value;$(out).textContent=fmt(+el.value)};el.addEventListener('input',f);f()};
+  $('sgT').addEventListener('change',e=>sig.type=e.target.value);
+  bind('sgF','sgFo',v=>v+' Hz','f');bind('sgA','sgAo',v=>(v/1000).toFixed(2)+' Vpk','a');bind('sgN','sgNo',v=>v+' mV','n');
+  function loop(){try{produce();const now=jiff();if(performance.now()-lastR>=33){lastR=performance.now();render()}if(now-S.uartLast>=(S.mode===1?1000:2000))sendLora(now)}catch(e){console.error(e)}requestAnimationFrame(loop)}
+  /* LINE OUT audio: exact DDS samples at 8 kHz */
+  const audio={ctx:null,src:null,on:false,
+    buf(){const n=8000,out=new Float32Array(n);let ph=0;
+      const al=S.mode===2;const inc=al?phaseInc(1000):phaseInc(S.gen);
+      for(let i=0;i<n;i++){const lv=al?(S.alarm?((Math.floor(i/2000)&1)?1:5):0):S.lvl;if(inc&&lv>0){ph=(ph+inc)>>>0;out[i]=Math.trunc(LUT[ph>>>27&31]*lv/5)*850/32768}}
+      const b=this.ctx.createBuffer(1,n,8000);b.copyToChannel(out,0);return b},
+    refresh(){if(!this.on)return;try{if(this.src)this.src.stop();const s=this.ctx.createBufferSource();s.buffer=this.buf();s.loop=true;const g=this.ctx.createGain();g.gain.value=.25;s.connect(g).connect(this.ctx.destination);s.start();this.src=s}catch(e){console.error(e)}},
+    toggle(btn){try{if(!this.ctx)this.ctx=new (window.AudioContext||window.webkitAudioContext)();this.on=!this.on;if(this.on){this.ctx.resume();this.refresh()}else if(this.src){this.src.stop();this.src=null}
+      btn.classList.toggle('on',this.on);btn.setAttribute('aria-pressed',this.on);btn.textContent=this.on?'LINE OUT 끄기':'LINE OUT 듣기'}catch(e){btn.textContent='오디오를 열 수 없음'}}};
+  $('play').addEventListener('click',e=>audio.toggle(e.currentTarget));
+  draw();panel(0);requestAnimationFrame(loop);
+  return {S,lastPacket:()=>S.log.length?S.log[0].s+'\r\n':null,getTotal:()=>total};
+})();
+
+/* ---------------- System map ---------------- */
+try{
+  const B=$('sysBoxes'),T=$('sysText'),L=$('sysLinks'),K=$('tokens');
+  const yr=i=>30+i*58;
+  const bx=(x,y,w,h,t,s,acc)=>{svgEl('rect',{x,y,width:w,height:h,rx:6,fill:'var(--panel2)',stroke:acc||'var(--line)'},B);const a=svgEl('text',{x:x+10,y:y+(s?19:h/2+5),'font-weight':600},T);a.textContent=t;if(s){const b=svgEl('text',{x:x+10,y:y+36,class:'m','font-size':12,fill:'var(--mute)'},T);b.textContent=s}};
+  [['LINE IN 잭',0],['LINE OUT 잭',1],['PS/2 마우스',3],['조이스틱',4],['KEY0 버튼',5],['E220 LoRa',7]].forEach(([t,i])=>bx(20,yr(i),160,44,t));
+  bx(20,yr(8),160,102,'VGA 모니터','640×480 출력');
+  bx(220,yr(0),110,102,'WM8731','오디오 코덱');
+  const per=[['Audio Core','0xFF203040 · FIFO 128'],['AV Config','0xFF203000 · I2C'],['Timer 0','0xFF202000 · 1 ms'],['PS/2','0xFF200100 · 폴링'],['ADC','0xFF204000 · 12비트'],['KEY','0xFF200050 · 폴링'],['Timer 1','0xFF202020 · 8.68 µs'],['JP1 GPIO','0xFF200060 · D0/D1'],['Pixel Buffer','0x08000000'],['Char Buffer','0x09000000']];
+  per.forEach(([t,s],i)=>{bx(370,yr(i),220,44,t,s,(i===0||i===2)?'var(--irq)':null);svgEl('line',{x1:590,y1:yr(i)+30,x2:640,y2:yr(i)+30},L)});
+  bx(700,30,400,300,'Nios II/f 코어','100 MHz · 6단 파이프라인');
+  ['F','D','E','M','A','W'].forEach((s,i)=>{svgEl('rect',{x:714+i*62,y:80,width:54,height:30,rx:4,fill:'var(--panel)',stroke:'var(--line)'},B);const t=svgEl('text',{x:741+i*62,y:100,'text-anchor':'middle',class:'m'},T);t.textContent=s});
+  svgEl('rect',{x:714,y:124,width:372,height:44,rx:5,fill:'none',stroke:'var(--irq)','stroke-dasharray':'4 3'},B);
+  const it=svgEl('text',{x:726,y:142,'font-size':12.5,class:'m',fill:'var(--irq)'},T);it.textContent='ipending = irq & ienable(0x41)';
+  const it2=svgEl('text',{x:726,y:160,'font-size':12.5,class:'m',fill:'var(--mute)'},T);it2.textContent='status.PIE=1 이면 → PC ← 0x20';
+  bx(714,184,180,132,'메인 루프','PIE=1');bx(906,184,180,132,'ISR @ 0x20','PIE=0');
+  [['입력 폴링 10 ms',244],['render 33 ms',266],['LoRa 1–2 s',288]].forEach(([s,y])=>{const t=svgEl('text',{x:726,y,'font-size':12.5,fill:'var(--mute)'},T);t.textContent=s});
+  [['timer_isr  jiffies++',244],['audio_isr  FIFO↔링',266],['레지스터 저장/복원',288]].forEach(([s,y])=>{const t=svgEl('text',{x:918,y,'font-size':12.5,fill:'var(--mute)'},T);t.textContent=s});
+  bx(700,380,400,210,'SDRAM','0x00000000 · 64 MB');
+  [['.text 펌웨어 코드',426],['g_adc_ring[1024] int16 (2 KB)',452],['스택: snap[477], fft_real/imag[64]',478],['전역 상태 g_*',504],['예외 프레임 128 B (ISR 중)',530]].forEach(([s,y])=>{svgEl('rect',{x:714,y:y-2,width:372,height:22,rx:4,fill:'var(--panel)',stroke:'var(--line)'},B);const t=svgEl('text',{x:724,y:y+14,'font-size':12.5,class:'m'},T);t.textContent=s});
+  svgEl('line',{x1:640,y1:260,x2:700,y2:260},L);svgEl('line',{x1:640,y1:480,x2:700,y2:480},L);
+  const lk=(d,lab,lx,ly)=>{svgEl('path',{d,'marker-end':'url(#ah)'},L);if(lab){const t=svgEl('text',{x:lx,y:ly,'font-size':11.5,fill:'var(--mute)',stroke:'none'},T);t.textContent=lab}};
+  lk('M180 52 H218','아날로그',184,44);lk('M220 120 H182','',0,0);lk('M330 52 H368','I2S',336,44);lk('M370 120 H332','I2C',338,138);
+  lk('M180 226 H368','PS/2 클럭/데이터',214,218);lk('M180 284 H368','X/Y 전압',230,276);lk('M180 342 H368','~KEY',250,334);
+  lk('M370 458 H182','D0 TX → / ← D1 AUX',214,450);lk('M370 516 H182','',0,0);lk('M370 574 H182','RGB/동기 신호',220,592);
+  const tok=(path,color,dur,begin,r=6)=>{const c=svgEl('circle',{r,fill:color},K);const a=svgEl('animateMotion',{dur:dur+'s',begin:begin+'s',repeatCount:'indefinite'},c);svgEl('mpath',{href:'#'+path},a)};
+  [0,1.3,2.6].forEach(b=>tok('pA','var(--sig)',4,b));[0.6,2.6].forEach(b=>tok('pB','var(--fft)',4,b));tok('pC','var(--ua)',3.2,0.4);tok('pD','var(--mute)',3.6,1,5);
+  tok('irq0','var(--irq)',1.1,0,4);tok('irq6','var(--irq)',3.2,0.5,4);
+  if(RM)$('sysmap').pauseAnimations();
+}catch(e){console.error(e)}
+
+/* ---------------- Pipeline ---------------- */
+try{
+  const P=$('pipe'),names=['F 인출','D 해독','E 실행','M 메모리','A 정렬','W 기록'];
+  P.innerHTML=names.map((n,i)=>'<div class="stg" id="pg'+i+'"><b>'+n+'</b><span class="ins" id="pi'+i+'">—</span></div>').join('');
+  const mainS=['ldh r4, 0(r5)','addi r5, r5, 2','andi r5, r5, 2047','sth r4, 0(r7)','addi r7, r7, 2','addi r3, r3, -1','bne r3, r0, loop'];
+  const vec=['0x20: subi sp, sp, 128','stw et, 96(sp)','rdctl et, ipending','beq et, r0, 1f','subi ea, ea, 4','stw r1, 4(sp)','stw r2, 8(sp)','stw r3, 12(sp)'];
+  let st=new Array(6).fill(null),pc=0,cyc=0,mode='main',vi=0,timer=null,flagKill=-1;
+  const note=$('pipeNote');
+  function stepP(){cyc++;
+    for(let i=5;i>0;i--)st[i]=st[i-1];
+    if(mode==='irq'){mode='vec';vi=0;flagKill=cyc;for(let i=1;i<=3;i++)if(st[i])st[i]={t:st[i].t,k:1};}
+    if(mode==='vec'){st[0]={t:vec[vi],v:1};vi++;if(vi>=vec.length){mode='main'}}
+    else{st[0]={t:mainS[pc%mainS.length]};pc++}
+    if(mode==='main'&&cyc%22===0)mode='irq';
+    for(let i=0;i<6;i++){const g=$('pg'+i),s=st[i];$('pi'+i).textContent=s?s.t:'—';g.classList.toggle('kill',!!(s&&s.k));g.classList.toggle('vec',!!(s&&s.v))}
+    note.textContent=cyc-flagKill<3?'IRQ0 도착: 아직 끝나지 않은 명령을 폐기하고, 끊긴 명령의 다음 주소를 ea에 저장한 뒤 0x20에서 인출합니다.':st.some(s=>s&&s.v)?'예외 스텁이 실행 중입니다. status.PIE=0이라 다른 IRQ는 기다립니다.':'메인 루프의 링 버퍼 복사 명령들이 흐르고 있습니다.';
+  }
+  const btn=$('pipeBtn');const run=()=>{timer=setInterval(stepP,650);btn.textContent='일시정지'};const stop=()=>{clearInterval(timer);timer=null;btn.textContent='재생'};
+  btn.addEventListener('click',()=>timer?stop():run());
+  for(let i=0;i<6;i++)stepP();
+  RM?stop():run();
+}catch(e){console.error(e)}
+
+/* ---------------- Interrupt stepper ---------------- */
+try{
+  const asm=['main: render_frame 중 ...','  ldh  r4, 0(r5)        ← 여기서 끊김','the_exception:  (0x20)','  subi sp, sp, 128','  stw  et, 96(sp)','  rdctl et, ipending','  beq  et, r0, 1f','  subi ea, ea, 4','1: stw r1, 4(sp)  … stw r31, 124(sp)','  addi fp, sp, 128','  call interrupt_handler','  ldw  r1, 4(sp) … ldw r31, 124(sp)','  addi sp, sp, 128','  eret'];
+  const R0={PC:'0x000012A4',status:'PIE=1',estatus:'—',ea:'—',ipending:'0x00',ienable:'0x41',sp:'0x03FFFF80',et:'—',g_jiffies:'1523'};
+  const steps=[
+    {l:[0,1],r:{},f:0,e:'메인 루프가 링 버퍼를 복사하고 있습니다. PIE=1이고 ienable=0x41(IRQ0, IRQ6 허용)입니다.'},
+    {l:[1],r:{ipending:'0x01'},f:0,e:'Timer 0의 카운터가 0에 닿아 TO=1이 되고, irq0 선이 올라갑니다. ipending = irq & ienable = 0x01.'},
+    {l:[2],r:{ipending:'0x01',PC:'0x00000020',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A8'},f:0,e:'하드웨어가 status를 estatus에 복사하고 PIE를 0으로 내린 뒤, 끊긴 명령의 다음 주소를 ea에 넣고 0x20으로 점프합니다. 파이프라인의 미완료 명령은 폐기됩니다.'},
+    {l:[3],r:{ipending:'0x01',PC:'0x00000024',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A8',sp:'0x03FFFF00'},f:1,e:'스택에 32워드(128바이트) 프레임을 잡습니다.'},
+    {l:[4],r:{ipending:'0x01',PC:'0x00000028',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A8',sp:'0x03FFFF00'},f:2,e:'et(r24)는 예외 전용 임시 레지스터입니다. 먼저 저장해 두고 바로 다음 명령에서 작업 공간으로 씁니다.'},
+    {l:[5,6],r:{ipending:'0x01',PC:'0x00000030',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A8',sp:'0x03FFFF00',et:'0x01'},f:2,e:'ipending을 읽어 하드웨어 인터럽트인지 확인합니다. 0이면 trap 같은 소프트웨어 예외이므로 ea를 건드리지 않습니다.'},
+    {l:[7],r:{ipending:'0x01',PC:'0x00000034',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A4',sp:'0x03FFFF00',et:'0x01'},f:2,e:'하드웨어 인터럽트는 끊긴 명령을 실행하지 않은 채 들어옵니다. ea에서 4를 빼 돌아갈 때 그 명령(ldh)을 다시 실행하게 합니다.'},
+    {l:[8],r:{ipending:'0x01',PC:'0x000000B0',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A4',sp:'0x03FFFF00',et:'0x01'},f:3,e:'r1~r23, r25~r31을 저장합니다. C 함수가 어떤 레지스터를 써도 메인 루프의 값이 보존됩니다.'},
+    {l:[9,10],r:{ipending:'0x00',PC:'interrupt_handler',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A4',sp:'0x03FFFF00',et:'0x01',g_jiffies:'1524'},f:3,e:'C 함수 interrupt_handler()가 NIOS2_READ_IPENDING으로 원인을 보고 timer_isr()을 부릅니다. TIMER_STATUS에 0을 써서 TO를 지우면 irq0가 내려가고, g_jiffies가 1 오릅니다.'},
+    {l:[11,12],r:{ipending:'0x00',PC:'0x000000C0',status:'PIE=0',estatus:'PIE=1',ea:'0x000012A4',sp:'0x03FFFF80',et:'복원',g_jiffies:'1524'},f:4,e:'저장한 순서대로 레지스터를 되돌리고 프레임을 해제합니다.'},
+    {l:[13],r:{ipending:'0x00',PC:'0x000012A4',status:'PIE=1',estatus:'PIE=1',ea:'0x000012A4',sp:'0x03FFFF80',et:'복원',g_jiffies:'1524'},f:4,e:'eret이 estatus를 status로 되돌려 PIE=1을 복구하고 ea로 점프합니다. 끊겼던 ldh부터 메인 루프가 그대로 이어집니다.'}];
+  const names={0:'(미사용)',24:'r24 et',25:'r25 bt',26:'r26 gp',27:'r27 sp',28:'r28 fp',29:'r29 ea',30:'r30 ba',31:'r31 ra'};
+  $('frame').innerHTML=Array.from({length:32},(_,i)=>'<div class="slot" id="fs'+i+'">+'+i*4+' '+(names[i]||('r'+i))+'</div>').join('');
+  $('asm').innerHTML=asm.map((s,i)=>'<div id="al'+i+'"></div>').join('');asm.forEach((s,i)=>$('al'+i).textContent=s);
+  let k=0,prev={};
+  function show(){const s=steps[k];const r=Object.assign({},R0,s.r);
+    asm.forEach((_,i)=>$('al'+i).classList.toggle('hl',s.l.includes(i)));
+    $('regs').innerHTML=Object.keys(r).map(n=>'<div class="reg'+(prev[n]!==undefined&&prev[n]!==r[n]?' ch':'')+'"><span>'+n+'</span><b id="rv_'+n+'"></b></div>').join('');
+    Object.keys(r).forEach(n=>$('rv_'+n).textContent=r[n]);
+    for(let i=0;i<32;i++){const e=$('fs'+i);const saved=(s.f>=2&&i===24)||(s.f>=3&&i!==0&&i!==27);e.className='slot'+(s.f===0?' gone':'')+(saved?' f':'')+((i===0||i===27)&&s.f>=1?' x':'')+(s.f===4?' gone':'')}
+    $('stExp').textContent=s.e;$('stNo').textContent='단계 '+(k+1)+' / '+steps.length;prev=r}
+  $('stNext').addEventListener('click',()=>{if(k<steps.length-1){k++;show()}});
+  $('stPrev').addEventListener('click',()=>{if(k>0){prev={};k--;show()}});
+  let at=null;$('stAuto').addEventListener('click',e=>{if(at){clearInterval(at);at=null;e.target.textContent='자동 재생';return}e.target.textContent='멈춤';if(k===steps.length-1){k=0;prev={};show()}at=setInterval(()=>{if(k<steps.length-1){k++;show()}else{clearInterval(at);at=null;e.target.textContent='자동 재생'}},2200)});
+  show();
+}catch(e){console.error(e)}
+
+/* ---------------- Memory map + register explorer ---------------- */
+try{
+  const A=[['0x00000000','SDRAM 64 MB','코드, 전역 변수, 스택, g_adc_ring'],[null,'…'],['0x08000000','픽셀 버퍼 256 KB','320×240 RGB565 · 행 간격 1024 B (512픽셀분)'],['0x09000000','문자 버퍼 8 KB','80×60 · 행 간격 128 B'],[null,'…'],['0xFF200050','KEY','+0 DATA (bit0 = KEY0)'],['0xFF200060','JP1 GPIO','+0 DATA, +1 DIRECTION'],['0xFF200100','PS/2 포트 1','+0 DATA, +1 CONTROL'],['0xFF200108','PS/2 포트 2','CPulator 마우스'],['0xFF202000','Timer 0','IRQ0 · 1 ms SysTick'],['0xFF202020','Timer 1','폴링 · UART 비트 클럭'],['0xFF203000','AV Config','WM8731 I2C 설정'],['0xFF203040','Audio Core','IRQ6 · 좌/우 FIFO'],['0xFF204000','ADC','조이스틱 X(+0), Y(+1)']];
+  $('amap').innerHTML=A.map(r=>r[0]?'<div class="arow"><div class="ad">'+r[0]+'</div><div class="blk">'+r[1]+'<small>'+r[2]+'</small></div></div>':'<div class="arow gap"><div class="ad"></div><div class="blk">… 생략된 주소 공간</div></div>').join('');
+  const C=['var(--irq)','var(--cy)','var(--fft)','var(--ua)','var(--sig)','var(--red)'];
+  const D={
+    'Timer':{regs:[['+0','STATUS','bit0 TO: 카운터가 0에 닿음. 0을 써서 지움'],['+1','CONTROL','ITO(1) CONT(2) START(4) STOP(8)'],['+2/+3','PERIODL/H','16비트씩 나눠 쓴 주기 − 1']],bit:'CONTROL',f:[[3,3,'STOP'],[2,2,'START'],[1,1,'CONT'],[0,0,'ITO']],code:'Timer 0: STOP → TO 클리어 → 주기 99999 → START|CONT|ITO (0x7)\nTimer 1: 주기 867, START|CONT (0x6), ITO=0이라 IRQ 없이 TO만 폴링'},
+    'Audio':{regs:[['+0','CONTROL','RE(1) WE(2) CR(4) CW(8)'],['+1','FIFOSPACE','RARC, RALC, WSRC, WSLC 각 8비트'],['+2','LEFTDATA','읽으면 입력 팝, 쓰면 출력 푸시'],['+3','RIGHTDATA','오른쪽 채널']],bit:'FIFOSPACE',f:[[31,24,'WSLC 쓰기 여유(L)'],[23,16,'WSRC 쓰기 여유(R)'],[15,8,'RALC 읽을 수(L)'],[7,0,'RARC 읽을 수(R)']],code:'fifo_stereo_count(fs, 0)  → min(RALC, RARC) 만큼 읽기\nfifo_stereo_count(fs, 16) → min(WSLC, WSRC) 만큼 쓰기\n32비트 샘플의 상위 16비트만 사용 (>> 16, × 65536)'},
+    'AV Config':{regs:[['+0','DEVICE','0 = 보드의 WM8731'],['+1','STATUS','bit0 ACK 오류, bit1 준비, bit8 자동 초기화 완료'],['+2','ADDRESS','7비트 레지스터 번호'],['+3','DATA','9비트 값']],bit:'STATUS',f:[[8,8,'AIS'],[1,1,'RDY'],[0,0,'ACK']],code:'avcfg_wait(cfg, 0x102, 10,000,000)  자동 초기화 대기\nR0/R1 = 0x017 (Line-In 0 dB), R4 = 0x012, R5 = 0x000, R6 = 0x002'},
+    'PS/2':{regs:[['+0','DATA','읽으면 FIFO 팝. bit15 RVALID, [31:16] RAVAIL'],['+1','CONTROL','RE=0: IRQ 없이 폴링']],bit:'DATA',f:[[31,16,'RAVAIL 남은 바이트'],[15,15,'RVALID'],[7,0,'DATA 바이트']],code:'부팅: 0xF4(보고 시작) 쓰기 → 0xFA ACK 대기 (최대 500,000회 스핀)\n폴링: RVALID=1인 동안 최대 128바이트 읽어 3바이트 패킷 조립'},
+    'JP1':{regs:[['+0','DATA','bit0 D0 출력(TX), bit1 D1 입력(AUX)'],['+1','DIRECTION','1 = 출력']],bit:'DATA',f:[[1,1,'D1 AUX'],[0,0,'D0 TX']],code:'uart_init: DATA bit0=1(Idle HIGH)을 먼저 쓰고, 그다음 DIRECTION bit0=1\n→ 출력으로 바뀌는 순간 선이 LOW로 튀는 글리치 방지'}};
+  const tabs=$('rtabs'),body=$('rbody');
+  function showT(n){const d=D[n];tabs.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.textContent===n));
+    let cells='';const own=new Array(32).fill(-1);d.f.forEach((f,i)=>{for(let b=f[1];b<=f[0];b++)own[b]=i});
+    for(let b=31;b>=0;b--){const o=own[b];cells+='<div style="'+(o>=0?'background:color-mix(in srgb,'+C[o%C.length]+' 26%,transparent);color:var(--ink)':'')+'">'+b+'</div>'}
+    body.innerHTML='<div class="scroll"><table><thead><tr><th>오프셋</th><th>이름</th><th>뜻</th></tr></thead><tbody>'+d.regs.map(r=>'<tr><td class="n">'+r[0]+'</td><td class="n">'+r[1]+'</td><td>'+r[2]+'</td></tr>').join('')+'</tbody></table></div><div class="note" style="margin-top:10px">'+d.bit+' 비트 배치</div><div class="bits">'+cells+'</div><div class="legend">'+d.f.map((f,i)=>'<span><i style="background:'+C[i%C.length]+'"></i>['+f[0]+(f[0]!==f[1]?':'+f[1]:'')+'] '+f[2]+'</span>').join('')+'</div><pre class="code" style="margin-top:10px;padding:10px 12px;white-space:pre-wrap"></pre>';
+    body.querySelector('pre').textContent=d.code}
+  tabs.innerHTML=Object.keys(D).map(n=>'<button>'+n+'</button>').join('');tabs.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>showT(b.textContent)));showT('Timer');
+  const pf=$('pxfig'),po=$('pxout');let cur={x:120,y:64};
+  function pxDraw(){const W=pf.clientWidth,H=pf.clientHeight,sx=W/320,sy=H/240;
+    pf.innerHTML='<svg viewBox="0 0 '+W+' '+H+'"><rect width="'+W+'" height="'+H+'" fill="#060607"/><rect x="'+240*sx+'" width="'+80*sx+'" height="'+H+'" fill="rgb(57,61,57)"/><rect x="'+15*sx+'" y="'+14*sy+'" width="'+221*sx+'" height="'+101*sy+'" fill="none" stroke="#ff0" stroke-opacity=".6"/><rect x="'+15*sx+'" y="'+124*sy+'" width="'+221*sx+'" height="'+105*sy+'" fill="none" stroke="#0f0" stroke-opacity=".6"/><text x="'+20*sx+'" y="'+26*sy+'" fill="#ff0" font-size="13">시간축 파형</text><text x="'+20*sx+'" y="'+136*sy+'" fill="#0f0" font-size="13">FFT 막대</text><text x="'+244*sx+'" y="'+12*sy+'" fill="#ddd" font-size="13">HUD</text><line x1="'+cur.x*sx+'" x2="'+cur.x*sx+'" y2="'+H+'" stroke="var(--irq)"/><line y1="'+cur.y*sy+'" y2="'+cur.y*sy+'" x2="'+W+'" stroke="var(--irq)"/><rect x="'+(cur.x>>2<<2)*sx+'" y="'+(cur.y>>2<<2)*sy+'" width="'+4*sx+'" height="'+4*sy+'" fill="none" stroke="#fff"/></svg>';
+    const pa=0x08000000+(cur.y<<10)+(cur.x<<1),col=cur.x>>2,row=cur.y>>2,ca=0x09000000+(row<<7)+col;
+    po.innerHTML='<h3 style="margin-top:0">x = <span class="mono" id="pxX"></span>, y = <span class="mono" id="pxY"></span></h3><p class="mono" style="font-size:14px">픽셀: 0x08000000 + (y&lt;&lt;10) + (x&lt;&lt;1)<br>= <b id="pxA"></b></p><p class="mono note" id="pxB" style="overflow-wrap:anywhere"></p><p class="mono" style="font-size:14px">문자 셀 (col '+col+', row '+row+'): 0x09000000 + (row&lt;&lt;7) + col<br>= <b id="pxC"></b></p><p class="note">행마다 1024바이트를 건너뛰므로 x는 하위 10비트, y는 그 위 비트에 그대로 들어갑니다. 덧셈 대신 비트를 이어 붙이는 셈이라 곱셈이 없습니다. 문자 셀은 VGA 픽셀 4×4 크기입니다.</p>';
+    $('pxX').textContent=cur.x;$('pxY').textContent=cur.y;$('pxA').textContent=hex(pa);$('pxC').textContent=hex(ca);
+    $('pxB').textContent='비트: 0000 1000 0000 | y='+cur.y.toString(2).padStart(8,'0')+' | x='+cur.x.toString(2).padStart(9,'0')+' | 0'}
+  pf.addEventListener('pointermove',e=>{const r=pf.getBoundingClientRect();cur={x:clamp(Math.floor((e.clientX-r.left)/r.width*320),0,319),y:clamp(Math.floor((e.clientY-r.top)/r.height*240),0,239)};pxDraw()});
+  observe(pf,pxDraw);
+}catch(e){console.error(e)}
+
+/* ---------------- Timelines ---------------- */
+try{
+  const tl=$('tl'),tlz=$('tlz');
+  function drawTL(){const W=tl.clientWidth,H=tl.clientHeight,L=150,R=34,sx=ms=>L+ms/100*(W-L-R);
+    const lanes=['Timer 0 IRQ0','Audio IRQ6','입력 폴링','render_frame','LoRa 패킷'];const top=30,lh=48;
+    let s='<svg viewBox="0 0 '+W+' '+H+'"><defs><pattern id="hz" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="var(--ua)" opacity=".35"/></pattern></defs>';
+    for(let t=0;t<=100;t+=10)s+='<line x1="'+sx(t)+'" x2="'+sx(t)+'" y1="'+(top-6)+'" y2="'+(top+lh*5)+'" stroke="var(--line)"/><text x="'+sx(t)+'" y="18" text-anchor="middle" font-size="12" fill="var(--mute)">'+t+' ms</text>';
+    lanes.forEach((n,i)=>{s+='<text x="0" y="'+(top+i*lh+lh/2+4)+'" font-size="13" fill="currentColor">'+n+'</text>'});
+    const y=i=>top+i*lh+10,h=lh-20;
+    for(let t=1;t<=100;t++)s+='<rect x="'+sx(t)+'" y="'+y(0)+'" width="1.5" height="'+h+'" fill="var(--irq)"/>';
+    for(let t=12;t<=100;t+=12)s+='<rect x="'+(sx(t)-1.5)+'" y="'+y(1)+'" width="3" height="'+h+'" fill="var(--irq)"/><text x="'+(sx(t)+5)+'" y="'+(y(1)+h-3)+'" font-size="11.5" fill="var(--mute)">96샘플</text>';
+    for(let t=0;t<=100;t+=10)s+='<circle cx="'+sx(t)+'" cy="'+(y(2)+h/2)+'" r="4" fill="var(--cy)"/>';
+    for(let t=0;t<=100;t+=33)s+='<rect x="'+sx(t)+'" y="'+y(3)+'" width="'+(sx(t+9)-sx(t))+'" height="'+h+'" fill="url(#hz)" stroke="var(--ua)" stroke-dasharray="3 3"/><rect x="'+sx(t)+'" y="'+y(3)+'" width="3" height="'+h+'" fill="var(--irq)"/><text x="'+(sx(t)+8)+'" y="'+(y(3)+h/2+4)+'" font-size="11.5" fill="currentColor">스냅샷 → 그리기</text>';
+    s+='<rect x="'+sx(52)+'" y="'+y(4)+'" width="'+(sx(55.9)-sx(52))+'" height="'+h+'" fill="var(--irq)" opacity=".85"/><text x="'+(sx(56)+6)+'" y="'+(y(4)+h/2+4)+'" font-size="11.5" fill="currentColor">45 B × 86.8 µs ≈ 3.9 ms (1 s마다 한 번, 예시 위치)</text>';
+    s+='<line id="ph" x1="'+L+'" x2="'+L+'" y1="'+(top-8)+'" y2="'+(top+lh*5)+'" stroke="var(--ink)" stroke-width="1.5"/></svg>';tl.innerHTML=s;
+    const ph=tl.querySelector('#ph');if(!RM){const st=performance.now();const f=()=>{if(!ph.isConnected)return;const t=((performance.now()-st)/10000%1)*100;ph.setAttribute('x1',sx(t));ph.setAttribute('x2',sx(t));requestAnimationFrame(f)};requestAnimationFrame(f)}}
+  function drawZ(){const W=tlz.clientWidth,H=tlz.clientHeight,L=150,R=34,sx=us=>L+us/600*(W-L-R);
+    let s='<svg viewBox="0 0 '+W+' '+H+'">';
+    for(let t=0;t<=600;t+=100)s+='<line x1="'+sx(t)+'" x2="'+sx(t)+'" y1="22" y2="'+(H-10)+'" stroke="var(--line)"/><text x="'+sx(t)+'" y="16" text-anchor="middle" font-size="12" fill="var(--mute)">'+t+' µs</text>';
+    const rows=['JP1 D0 (TX)','status.PIE','ISR 실행','AUX 확인'];rows.forEach((n,i)=>s+='<text x="0" y="'+(52+i*50)+'" font-size="13" fill="currentColor">'+n+'</text>');
+    const bytes=[...'[MOD'].map(c=>c.charCodeAt(0));let t=6;const gaps=[4,34,4,4];const segs=[];
+    let d='M'+sx(0)+' 38';let lvl=1;const yL=v=>v?38:62;
+    bytes.forEach((b,bi)=>{const st=t;const frame=(b<<1)|0x200;for(let k=0;k<10;k++){const v=(frame>>k)&1;d+=' H'+sx(t)+' V'+yL(v);t+=8.68}d+=' H'+sx(t)+' V'+yL(1);segs.push([st,t]);
+      if(bi<bytes.length-1){if(gaps[bi]>10)s+='<rect x="'+sx(t+1)+'" y="'+(122)+'" width="'+(sx(t+31)-sx(t+1))+'" height="22" rx="3" fill="var(--irq)" opacity=".8"/><text x="'+sx(t+33)+'" y="'+137+'" font-size="11.5" fill="currentColor">audio_isr ~30 µs</text>';
+        s+='<line x1="'+sx(t+gaps[bi]-1)+'" x2="'+sx(t+gaps[bi]-1)+'" y1="168" y2="190" stroke="var(--ua)" stroke-width="2"/>';t+=gaps[bi]}});
+    d+=' H'+sx(600);s+='<path d="'+d+'" fill="none" stroke="var(--ua)" stroke-width="2"/>';
+    let p='M'+sx(0)+' 86';segs.forEach(([a,b])=>p+=' H'+sx(a)+' V108 H'+sx(b)+' V86');p+=' H'+sx(600);s+='<path d="'+p+'" fill="none" stroke="var(--irq)" stroke-width="2"/>';
+    segs.forEach(([a,b])=>s+='<rect x="'+sx(a)+'" y="86" width="'+(sx(b)-sx(a))+'" height="22" fill="var(--irq)" opacity=".14"/>');
+    s+='<text x="'+sx(segs[0][0])+'" y="'+(H-8)+'" font-size="11.5" fill="var(--mute)">바이트당 86.8 µs PIE=0 → 사이마다 PIE=1, 밀린 IRQ 처리 후 AUX==1 확인</text></svg>';tlz.innerHTML=s}
+  observe(tl,drawTL);observe(tlz,drawZ);
+}catch(e){console.error(e)}
+
+/* ---------------- DDS ---------------- */
+try{
+  const F=$('dF'),Lv=$('dL'),plot=$('dplot'),wh=$('dwheel');let alarm=false,ph=0,trail=[],last=0;
+  const cfg=()=>({f:alarm?1000:+F.value,l:+Lv.value});
+  function samples(n){const {f,l}=cfg();const inc=phaseInc(f);let p=0;const out=[];for(let i=0;i<n;i++){const lv=alarm?((Math.floor(i/2000)&1)?1:5):l;let s=0,idx=-1;if(inc&&lv>0){p=(p+inc)>>>0;idx=p>>>27&31;s=Math.trunc(LUT[idx]*lv/5)*850}out.push({s,idx,p})}return out}
+  function kv(){const {f,l}=cfg();const inc=phaseInc(f);const sm=samples(64);const peak=Math.max(...sm.map(x=>Math.abs(x.s)));
+    $('dFo').textContent=f+' Hz';$('dLo').textContent=alarm?'5↔1':l+' / 5';
+    $('dkv').innerHTML=[['phase_inc',hex(inc)],['= f × 2³² / 8000',inc.toLocaleString()],['한 주기 샘플 수',f?(8000/f).toFixed(1):'—'],['최대 DAC 코드',peak.toLocaleString()],['출력 진폭(코드 기준)',(peak/32768*100).toFixed(1)+'% FS'],['DAC 워드 (첫 샘플)',hex((sm[0].s*65536)>>>0)]].map(r=>'<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('')}
+  function drawPlot(){const W=plot.clientWidth,H=plot.clientHeight,sm=samples(64),pad=8,sx=i=>pad+i/64*(W-2*pad),sy=v=>H/2-v/32768*(H/2-12);
+    let d='M'+sx(0)+' '+sy(sm[0].s);sm.forEach((x,i)=>{d+=' H'+sx(i)+' V'+sy(x.s)});d+=' H'+sx(64);
+    plot.innerHTML='<svg viewBox="0 0 '+W+' '+H+'"><line x1="'+pad+'" x2="'+(W-pad)+'" y1="'+H/2+'" y2="'+H/2+'" stroke="var(--line)"/><line x1="'+pad+'" x2="'+(W-pad)+'" y1="'+sy(29750)+'" y2="'+sy(29750)+'" stroke="var(--line)" stroke-dasharray="3 4"/><text x="'+(W-pad)+'" y="'+(sy(29750)-4)+'" text-anchor="end" font-size="12" fill="var(--mute)">±29,750 (35 × 850)</text><path d="'+d+'" fill="none" stroke="var(--sig)" stroke-width="2"/></svg>'}
+  function drawWheel(){const W=wh.clientWidth,H=wh.clientHeight,c=W/2,r=W/2-44;let s='<svg viewBox="0 0 '+W+' '+H+'">';
+    for(let i=0;i<32;i++){const a0=(i/32)*2*Math.PI-Math.PI/2,a1=((i+1)/32)*2*Math.PI-Math.PI/2,v=LUT[i];const hot=trail.includes(i);const rr=r*(0.55+0.45*Math.abs(v)/35);
+      s+='<path d="M'+c+' '+c+' L'+(c+rr*Math.cos(a0))+' '+(c+rr*Math.sin(a0))+' A'+rr+' '+rr+' 0 0 1 '+(c+rr*Math.cos(a1))+' '+(c+rr*Math.sin(a1))+'Z" fill="'+(v>=0?'var(--sig)':'var(--cy)')+'" opacity="'+(hot?0.95:0.22)+'" stroke="var(--panel)"/>';
+      if(i%4===0){const a=(i/32)*2*Math.PI-Math.PI/2;s+='<text x="'+(c+(r+20)*Math.cos(a))+'" y="'+(c+(r+20)*Math.sin(a)+4)+'" text-anchor="middle" font-size="12" class="m" fill="var(--mute)">'+i+'</text>'}}
+    const a=ph/4294967296*2*Math.PI-Math.PI/2;s+='<line x1="'+c+'" y1="'+c+'" x2="'+(c+(r+8)*Math.cos(a))+'" y2="'+(c+(r+8)*Math.sin(a))+'" stroke="var(--irq)" stroke-width="3" stroke-linecap="round"/><circle cx="'+c+'" cy="'+c+'" r="5" fill="var(--irq)"/>';
+    const idx=ph>>>27&31;s+='<text x="'+c+'" y="'+(H-8)+'" text-anchor="middle" font-size="13" class="m" fill="currentColor">phase '+hex(ph)+' → idx '+idx+' → LUT '+LUT[idx]+'</text></svg>';wh.innerHTML=s}
+  function tick(t){if(t-last>260){last=t;const {f,l}=cfg();const inc=phaseInc(f);if(inc&&(alarm||l>0)){ph=(ph+inc)>>>0;trail.push(ph>>>27&31);if(trail.length>8)trail.shift()}drawWheel()}if(!RM)requestAnimationFrame(tick)}
+  const upd=()=>{kv();drawPlot();trail=[];drawWheel()};F.addEventListener('input',upd);Lv.addEventListener('input',upd);
+  $('dAl').addEventListener('click',e=>{alarm=!alarm;e.target.classList.toggle('on',alarm);e.target.setAttribute('aria-pressed',alarm);F.disabled=alarm;Lv.disabled=alarm;upd()});
+  let actx=null,asrc=null;$('dPlay').addEventListener('click',e=>{try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(asrc){asrc.stop();asrc=null;e.target.textContent='이 출력 듣기';return}
+    const sm=samples(8000),b=actx.createBuffer(1,8000,8000),ch=b.getChannelData(0);sm.forEach((x,i)=>ch[i]=x.s/32768);asrc=actx.createBufferSource();asrc.buffer=b;const g=actx.createGain();g.gain.value=.25;asrc.connect(g).connect(actx.destination);actx.resume();asrc.start();asrc.stop(actx.currentTime+2);e.target.textContent='멈춤';asrc.onended=()=>{asrc=null;e.target.textContent='이 출력 듣기'}}catch(err){e.target.textContent='오디오를 열 수 없음'}});
+  kv();observe(plot,drawPlot);observe(wh,drawWheel);requestAnimationFrame(tick);
+}catch(e){console.error(e)}
+
+/* ---------------- Ring buffer ---------------- */
+try{
+  const rf=$('ringfig');let head=0,lastT=0,acc=0,snapAt=0,flash=0;
+  function arc(c,r,a0,a1){const p=a=>[c+r*Math.cos(a/1024*2*Math.PI-Math.PI/2),c+r*Math.sin(a/1024*2*Math.PI-Math.PI/2)];const s=p(a0),e=p(a1);return 'M'+s[0]+' '+s[1]+' A'+r+' '+r+' 0 '+((a1-a0)>512?1:0)+' 1 '+e[0]+' '+e[1]}
+  function draw(){const W=rf.clientWidth,c=W/2,r=W/2-30;const h=head&1023;let s='<svg viewBox="0 0 '+W+' '+W+'">';
+    for(let i=0;i<128;i++){const a=i/128*2*Math.PI-Math.PI/2;s+='<line x1="'+(c+(r-8)*Math.cos(a))+'" y1="'+(c+(r-8)*Math.sin(a))+'" x2="'+(c+(r+8)*Math.cos(a))+'" y2="'+(c+(r+8)*Math.sin(a))+'" stroke="var(--line)" stroke-width="'+(i%16===0?2:1)+'"/>'}
+    const sn=snapAt;const st=sn-477;
+    s+='<path d="'+arc(c,r-22,st,st+257)+'" stroke="var(--mute)" stroke-width="12" fill="none" opacity=".55"/>';
+    s+='<path d="'+arc(c,r-22,st+256,st+477)+'" stroke="var(--sig)" stroke-width="12" fill="none"/>';
+    s+='<path d="'+arc(c,r-40,sn-64,sn)+'" stroke="var(--fft)" stroke-width="10" fill="none"/>';
+    const a=h/1024*2*Math.PI-Math.PI/2;s+='<line x1="'+(c+(r-56)*Math.cos(a))+'" y1="'+(c+(r-56)*Math.sin(a))+'" x2="'+(c+(r+12)*Math.cos(a))+'" y2="'+(c+(r+12)*Math.sin(a))+'" stroke="var(--irq)" stroke-width="3"/><circle cx="'+(c+(r+12)*Math.cos(a))+'" cy="'+(c+(r+12)*Math.sin(a))+'" r="5" fill="var(--irq)"/>';
+    s+='<text x="'+c+'" y="'+(c-6)+'" text-anchor="middle" font-size="15" class="m" fill="currentColor">total = '+head+'</text><text x="'+c+'" y="'+(c+16)+'" text-anchor="middle" font-size="13" class="m" fill="var(--mute)">쓰기 위치 '+h+' (= total & 1023)</text>';
+    if(flash>0)s+='<text x="'+c+'" y="'+(c+40)+'" text-anchor="middle" font-size="13" fill="var(--irq)">스냅샷 복사 (PIE=0)</text>';
+    s+='</svg>';rf.innerHTML=s;
+    $('ringkv').innerHTML=[['IRQ6 한 번에','~96 샘플'],['프레임 사이 새 샘플','264 (33 ms × 8)'],['버퍼가 한 바퀴 도는 시간','128 ms'],['스냅샷 시점 total',String(snapAt)]].map(r=>'<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('')}
+  function tick(t){const dt=t-lastT;lastT=t;acc+=dt/50;const ms=Math.floor(acc);
+    if(ms>=12){acc-=12;head+=96;}
+    if(head-snapAt>=264){snapAt=head;flash=20}
+    if(flash>0)flash--;draw();if(!RM)requestAnimationFrame(tick)}
+  head=600;snapAt=600;observe(rf,draw);requestAnimationFrame(t=>{lastT=t;tick(t)});
+}catch(e){console.error(e)}
+
+/* ---------------- Trigger lab ---------------- */
+try{
+  const fig=$('trfig');let off=0.37;
+  function calc(){const lv=+$('trL').value,nz=+$('trN').value,f=+$('trF').value;
+    const mv=[];for(let i=0;i<477;i++){const raw=300*Math.sin(2*Math.PI*(f*i/8000+off))+(hash(i+Math.floor(off*1e6))*2-1)*nz;mv.push(pcmToMv(mvToPcm(raw)))}
+    const arm=lv-15;let armed=-1,trig=-1;for(let i=0;i<=256;i++){if(armed<0){if(mv[i]<arm)armed=i}else if(mv[i]>=lv){trig=i;break}}
+    let naive=-1;for(let i=1;i<=256;i++)if(mv[i-1]<lv&&mv[i]>=lv){naive=i;break}
+    return {mv,lv,arm,armed,trig,naive,start:trig>=0?trig:256}}
+  function draw(){const W=fig.clientWidth,H=fig.clientHeight,L=44,R=10,T=14,B=26;const d=calc();const sx=i=>L+i/476*(W-L-R),sy=v=>T+(1-(v+480)/960)*(H-T-B);
+    $('trLo').textContent=(d.lv>=0?'+':'')+d.lv+' mV';$('trNo').textContent=$('trN').value+' mV';$('trFo').textContent=$('trF').value+' Hz';
+    let s='<svg viewBox="0 0 '+W+' '+H+'">';
+    s+='<rect x="'+sx(0)+'" y="'+T+'" width="'+(sx(256)-sx(0))+'" height="'+(H-T-B)+'" fill="var(--mute)" opacity=".08"/>';
+    s+='<rect x="'+sx(d.start)+'" y="'+T+'" width="'+(sx(d.start+220)-sx(d.start))+'" height="'+(H-T-B)+'" fill="var(--sig)" opacity=".13"/>';
+    [-400,-200,0,200,400].forEach(v=>s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+sy(v)+'" y2="'+sy(v)+'" stroke="var(--line)" stroke-width=".7"/><text x="'+(L-6)+'" y="'+(sy(v)+4)+'" text-anchor="end" font-size="12" fill="var(--mute)">'+v+'</text>');
+    s+='<text x="'+(L-6)+'" y="'+(T-2)+'" text-anchor="end" font-size="12" fill="var(--mute)">mV</text>';
+    [0,128,256,384,476].forEach(i=>s+='<text x="'+sx(i)+'" y="'+(H-8)+'" text-anchor="middle" font-size="12" fill="var(--mute)">'+i+'</text>');
+    s+='<polyline points="'+d.mv.map((v,i)=>sx(i)+','+sy(v)).join(' ')+'" fill="none" stroke="var(--sig)" stroke-width="1.6"/>';
+    s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+sy(d.lv)+'" y2="'+sy(d.lv)+'" stroke="var(--red)" stroke-width="1.6"/><line x1="'+L+'" x2="'+(W-R)+'" y1="'+sy(d.arm)+'" y2="'+sy(d.arm)+'" stroke="var(--red)" stroke-dasharray="4 4"/>';
+    if(d.armed>=0)s+='<circle cx="'+sx(d.armed)+'" cy="'+sy(d.mv[d.armed])+'" r="5" fill="none" stroke="var(--red)" stroke-width="2"/><text x="'+(sx(d.armed)+8)+'" y="'+(sy(d.mv[d.armed])+16)+'" font-size="12" fill="var(--red)">장전</text>';
+    if(d.naive>=0&&d.naive!==d.trig)s+='<path d="M'+sx(d.naive)+' '+(sy(d.mv[d.naive])-7)+' l6 7 l-6 7 l-6 -7z" fill="var(--mute)"/>';
+    if(d.trig>=0)s+='<circle cx="'+sx(d.trig)+'" cy="'+sy(d.mv[d.trig])+'" r="6" fill="var(--red)"/><text x="'+(sx(d.trig)+9)+'" y="'+(sy(d.mv[d.trig])-8)+'" font-size="12.5" font-weight="600" fill="var(--red)">TRIG i='+d.trig+'</text>';
+    s+='<text x="'+(sx(256)-4)+'" y="'+(T+14)+'" text-anchor="end" font-size="12" fill="var(--mute)">탐색 창 끝 (256)</text></svg>';fig.innerHTML=s;
+    $('trcap').textContent='화면에 그릴 구간: snap['+d.start+'] ~ snap['+(d.start+220)+']';
+    $('trkv').innerHTML=[['결과',d.trig>=0?'TRIG':'AUTO'],['start_idx',String(d.start)],['장전 위치',d.armed>=0?String(d.armed):'없음'],['히스테리시스 없을 때',d.naive>=0?'i='+d.naive:'없음']].map(r=>'<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('')}
+  ['trL','trN','trF'].forEach(id=>$(id).addEventListener('input',draw));$('trNew').addEventListener('click',()=>{off=Math.random();draw()});observe(fig,draw);
+}catch(e){console.error(e)}
+
+/* ---------------- FFT lab ---------------- */
+try{
+  const fig=$('ffig');
+  function calc(){const type=$('fT').value,f=+$('fF').value,a=+$('fA').value,n=+$('fN').value;const re=[],im=new Array(64).fill(0);
+    for(let i=0;i<64;i++)re.push(mvToPcm(a*wave(type,f*i/8000+0.123)+(hash(i*7+3)*2-1)*n));const orig=re.slice();fft64(re,im);
+    const bins=[];let mb=1,pk=0;for(let b=0;b<32;b++){const ap=magA(re[b],im[b]),ex=Math.hypot(re[b],im[b]),mv=magMv(ap);bins.push({b,ap,ex,mv,h:Math.min(Math.floor(mv/5),85)});if(b>0&&mv>pk){pk=mv;mb=b}}
+    return {bins,mb,pk,peak:pk>=15?mb*125:0,f,orig}}
+  function draw(){const d=calc();const W=fig.clientWidth,H=fig.clientHeight,L=40,R=10,T=16,B=28;const bw=(W-L-R)/32,sy=v=>H-B-Math.min(v,450)/450*(H-T-B);
+    $('fFo').textContent=$('fF').value+' Hz';$('fAo').textContent=(+$('fA').value/1000).toFixed(2)+' Vpk';$('fNo').textContent=$('fN').value+' mV';
+    let s='<svg viewBox="0 0 '+W+' '+H+'">';
+    [0,100,200,300,400].forEach(v=>s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+sy(v)+'" y2="'+sy(v)+'" stroke="var(--line)" stroke-width=".7"/><text x="'+(L-6)+'" y="'+(sy(v)+4)+'" text-anchor="end" font-size="12" fill="var(--mute)">'+v+'</text>');
+    s+='<text x="'+(L-6)+'" y="'+(T-3)+'" text-anchor="end" font-size="12" fill="var(--mute)">mV</text>';
+    d.bins.forEach(x=>{const hot=x.b===d.mb&&d.peak;s+='<rect x="'+(L+x.b*bw+bw*.15)+'" y="'+sy(x.mv)+'" width="'+bw*.7+'" height="'+(H-B-sy(x.mv))+'" fill="var(--fft)" opacity="'+(hot?1:.55)+'"/>';if(x.b%4===0)s+='<text x="'+(L+x.b*bw+bw/2)+'" y="'+(H-10)+'" text-anchor="middle" font-size="12" fill="var(--mute)">'+(x.b*0.125).toFixed(1)+'k</text>'});
+    s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+sy(15)+'" y2="'+sy(15)+'" stroke="var(--red)" stroke-dasharray="4 3"/><text x="'+(W-R)+'" y="'+(sy(15)-5)+'" text-anchor="end" font-size="12" fill="var(--red)">15 mV 잡음 컷오프</text>';
+    s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+sy(425)+'" y2="'+sy(425)+'" stroke="var(--line)" stroke-dasharray="2 4"/><text x="'+(L+4)+'" y="'+(sy(425)-5)+'" font-size="12" fill="var(--mute)">화면 막대 최대 85 px = 425 mV</text>';
+    if(d.peak){const x=L+d.mb*bw+bw/2;s+='<text x="'+x+'" y="'+(sy(d.pk)-8)+'" text-anchor="middle" font-size="12.5" font-weight="600" fill="currentColor">'+d.peak+' Hz</text>'}
+    s+='</svg>';fig.innerHTML=s;
+    $('fcap').textContent=d.f%125===0?'입력 주파수가 빈 중심(125 Hz의 배수)에 있어 에너지가 한 빈에 모입니다.':'입력이 빈 사이에 있어(창 함수 없음) 이웃 빈으로 에너지가 번집니다. 이를 스펙트럼 누설이라고 합니다.';
+    $('fkv').innerHTML=[['max_bin',String(d.mb)],['최대 빈 크기',d.pk+' mV'],['peak_hz',d.peak?d.peak+' Hz':'0 (컷오프)'],['빈 간격','125 Hz']].map(r=>'<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('');
+    const top=d.bins.slice(1).filter(x=>x.ex>=500).sort((a,b)=>b.ex-a.ex).slice(0,4);
+    $('ftab').innerHTML='<thead><tr><th>빈</th><th>주파수</th><th>근사 |X|</th><th>정확 |X|</th><th>오차</th><th>mV</th></tr></thead><tbody>'+top.map(x=>'<tr><td class="n">'+x.b+'</td><td class="n">'+x.b*125+' Hz</td><td class="n">'+x.ap.toLocaleString()+'</td><td class="n">'+Math.round(x.ex).toLocaleString()+'</td><td class="n">'+(x.ex?((x.ap/x.ex-1)*100).toFixed(1)+'%':'—')+'</td><td class="n">'+x.mv+'</td></tr>').join('')+(top.length?'':'<tr><td colspan="6">눈에 띄는 빈이 없습니다</td></tr>')+'</tbody>'}
+  ['fT','fF','fA','fN'].forEach(id=>$(id).addEventListener('input',draw));observe(fig,draw);
+  const sv=$('bfly');const N=8,rev=[0,4,2,6,1,5,3,7],x0=110,dx=230,y0=30,dy=38;let s='';
+  for(let st=1;st<=3;st++){const len=1<<st,half=len>>1,step=N/len;
+    for(let i=0;i<N;i+=len)for(let q=0;q<half;q++){const a=i+q,b=i+q+half,xa=x0+(st-1)*dx,xb=x0+st*dx;const col=st===1?'var(--cy)':st===2?'var(--fft)':'var(--irq)';
+      s+='<line x1="'+xa+'" y1="'+(y0+a*dy)+'" x2="'+xb+'" y2="'+(y0+a*dy)+'" stroke="'+col+'" stroke-width="1.4"/><line x1="'+xa+'" y1="'+(y0+b*dy)+'" x2="'+xb+'" y2="'+(y0+a*dy)+'" stroke="'+col+'" stroke-width="1.4"/><line x1="'+xa+'" y1="'+(y0+a*dy)+'" x2="'+xb+'" y2="'+(y0+b*dy)+'" stroke="'+col+'" stroke-width="1.4"/><line x1="'+xa+'" y1="'+(y0+b*dy)+'" x2="'+xb+'" y2="'+(y0+b*dy)+'" stroke="'+col+'" stroke-width="1.4"/>';
+      s+='<text x="'+(xa+16)+'" y="'+(y0+b*dy+16)+'" font-size="12" class="m" fill="var(--mute)">W'+(q*step)+'</text>'}
+    s+='<text x="'+(x0+(st-0.5)*dx)+'" y="'+(y0+8*dy+12)+'" text-anchor="middle" font-size="13" fill="currentColor">'+st+'단 (len='+len+')</text>'}
+  for(let c=0;c<=3;c++)for(let r=0;r<N;r++)s+='<circle cx="'+(x0+c*dx)+'" cy="'+(y0+r*dy)+'" r="4" fill="currentColor"/>';
+  for(let r=0;r<N;r++){s+='<text x="'+(x0-14)+'" y="'+(y0+r*dy+4)+'" text-anchor="end" font-size="13" class="m" fill="currentColor">x['+rev[r]+']</text><text x="'+(x0+3*dx+14)+'" y="'+(y0+r*dy+4)+'" font-size="13" class="m" fill="currentColor">X['+r+']</text>'}
+  sv.innerHTML=s;
+}catch(e){console.error(e)}
+
+/* ---------------- Mode 2 FSM sim ---------------- */
+try{
+  const sv=$('fsm');const states=[{id:'ok',x:40,y:150,t:'정상',s:'State: OK · 무음'},{id:'al',x:330,y:40,t:'경보 중',s:'1 kHz 5↔1 · 2 s 홀드'},{id:'lt',x:330,y:250,t:'홀드 만료, 래치 유지',s:'무음 · 다음 패킷 ALERT'}];
+  function drawFsm(cur){let s='<defs><marker id="fa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="currentColor"/></marker></defs>';
+    const ar=(d,lab,x,y)=>{s+='<path d="'+d+'" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#fa)"/><text x="'+x+'" y="'+y+'" font-size="12.5" fill="var(--mute)">'+lab+'</text>'};
+    ar('M240 160 C270 120 300 100 328 90','flags ≠ 0',214,116);
+    ar('M470 104 C520 140 520 200 470 248','지금 ≥ hold_until',522,184);
+    ar('M330 290 C240 290 200 250 240 210','LoRa 송신 성공',206,300);
+    ar('M380 248 C370 200 370 160 380 112','flags ≠ 0',300,184);
+    ar('M560 64 C610 40 610 100 572 90','flags ≠ 0: 홀드 연장',470,26);
+    states.forEach(st=>{const on=st.id===cur;s+='<rect x="'+st.x+'" y="'+st.y+'" width="'+(st.id==='ok'?200:240)+'" height="64" rx="10" fill="'+(on?(st.id==='al'?'var(--irq)':'var(--ink)'):'var(--panel2)')+'" stroke="var(--line)"/><text x="'+(st.x+14)+'" y="'+(st.y+27)+'" font-size="15" font-weight="600" fill="'+(on?'var(--bg)':'currentColor')+'">'+st.t+'</text><text x="'+(st.x+14)+'" y="'+(st.y+47)+'" font-size="12.5" fill="'+(on?'var(--bg)':'var(--mute)')+'">'+st.s+'</text>'});
+    sv.innerHTML=s}
+  let A,hist;const reset=()=>{A={t:0,alarm:0,hold:0,lat:0,uart:0,fF:0,fA:0,log:[]};hist=[];['aFreq','aAmp'].forEach(i=>{$(i).classList.remove('on');$(i).setAttribute('aria-pressed','false')})};reset();
+  const tg=(id,k)=>$(id).addEventListener('click',e=>{A[k]=A[k]?0:1;e.currentTarget.classList.toggle('on',!!A[k]);e.currentTarget.setAttribute('aria-pressed',!!A[k])});tg('aFreq','fF');tg('aAmp','fA');$('aReset').addEventListener('click',reset);
+  const strip=$('astrip');
+  function drawStrip(){const W=strip.clientWidth,H=strip.clientHeight,L=72,R=8,span=12000,now=A.t,sx=t=>L+(t-(now-span))/span*(W-L-R);
+    const rows=[['입력 플래그',h=>h.f],['alarm_active',h=>h.al],['래치',h=>h.lt]];let s='<svg viewBox="0 0 '+W+' '+H+'">';
+    rows.forEach((r,i)=>{const y=12+i*40;s+='<text x="0" y="'+(y+16)+'" font-size="12.5" fill="currentColor">'+r[0]+'</text><line x1="'+L+'" x2="'+(W-R)+'" y1="'+(y+26)+'" y2="'+(y+26)+'" stroke="var(--line)"/>';
+      let d='';hist.forEach((h,j)=>{const v=r[1](h)?1:0;const x=sx(h.t),yy=y+26-v*20;d+=(j?' L':'M')+x+' '+yy});if(d)s+='<path d="'+d+'" fill="none" stroke="'+(i===1?'var(--irq)':i===0?'var(--red)':'var(--ink)')+'" stroke-width="2"/>'});
+    hist.filter(h=>h.tx).forEach(h=>s+='<line x1="'+sx(h.t)+'" x2="'+sx(h.t)+'" y1="8" y2="'+(H-14)+'" stroke="var(--ua)" stroke-dasharray="3 3"/>');
+    s+='<text x="'+L+'" y="'+(H-2)+'" font-size="12" fill="var(--mute)">최근 12초 · 파란 점선 = LoRa 송신</text></svg>';strip.innerHTML=s}
+  let last=performance.now();
+  function step(){const now=performance.now();let dt=Math.min(now-last,200);last=now;
+    while(dt>=33){dt-=33;A.t+=33;const fl=(A.fF?1:0)|(A.fA?2:0);let tx=0;
+      if(fl){A.hold=A.t+2000;A.alarm=1;A.lat|=fl}else if(A.alarm&&A.t-A.hold>=0)A.alarm=0;
+      if(A.t-A.uart>=2000){A.uart=A.t;tx=1;const f=A.lat;A.log.unshift((A.t/1000).toFixed(1).padStart(5)+'s  '+(f?'[MODE2] [ALERT!] … '+((f&3)===3?'OVER_FREQ|OVER_AMP':f&1?'OVER_FREQ':'OVER_AMP'):'[MODE2] [OK] …'));if(A.log.length>4)A.log.pop();A.lat=0}
+      hist.push({t:A.t,f:fl,al:A.alarm,lt:A.lat,tx});while(hist.length&&hist[0].t<A.t-12000)hist.shift()}
+    const cur=A.alarm?'al':A.lat?'lt':'ok';drawFsm(cur);
+    $('akv').innerHTML=[['상태',A.alarm?'ALERT!':'OK'],['홀드 남은 시간',A.alarm?Math.max(0,A.hold-A.t)+' ms':'—'],['g_latched_flags',A.lat?((A.lat&1?'FREQ ':'')+(A.lat&2?'AMP':'')).trim():'0'],['다음 송신',(2000-(A.t-A.uart))+' ms']].map(r=>'<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('');
+    $('alog').textContent=A.log.join('\n')||'2초마다 패킷이 여기에 찍힙니다.';drawStrip();setTimeout(step,100)}
+  drawFsm('ok');step();
+}catch(e){console.error(e)}
+
+/* ---------------- UART ---------------- */
+try{
+  const inp=$('uTxt'),sv=$('uwave');
+  const bytesOf=s=>[...s.replace(/\\r/g,'\r').replace(/\\n/g,'\n')].map(c=>c.charCodeAt(0)&0xFF);
+  function draw(){const b=bytesOf(inp.value);const n=Math.min(b.length,8),bit=15,gap=26,L=86,bw=10*bit;const W=L+n*(bw+gap)+20,H=200;
+    sv.setAttribute('viewBox','0 0 '+W+' '+H);sv.style.width=W+'px';sv.style.maxWidth='none';sv.setAttribute('height',H);
+    let s='';['TX (D0)','PIE','AUX (D1)'].forEach((t,i)=>s+='<text x="0" y="'+[92,142,182][i]+'" font-size="13" fill="currentColor">'+t+'</text>');
+    let x=L,d='M0 70 H'+L,p='M'+L+' 128',a='M'+L+' 168';
+    for(let k=0;k<n;k++){const v=b[k],fr=(v<<1)|0x200;const ch=v===13?'\\r':v===10?'\\n':String.fromCharCode(v);
+      s+='<text x="'+(x+bw/2)+'" y="22" text-anchor="middle" font-size="14" font-weight="600" class="m" fill="currentColor"></text><text x="'+(x+bw/2)+'" y="40" text-anchor="middle" font-size="12" class="m" fill="var(--mute)">'+hex(v,2)+'</text>';
+      for(let i=0;i<10;i++){const bv=(fr>>i)&1;d+=' V'+(bv?70:104)+' H'+(x+bit);s+='<text x="'+(x+bit/2)+'" y="'+(bv?62:120)+'" text-anchor="middle" font-size="10.5" class="m" fill="'+(i===0?'var(--irq)':i===9?'var(--fft)':'var(--mute)')+'">'+(i===0?'S':i===9?'P':bv)+'</text>';x+=bit}
+      s+='<rect x="'+(x-bw)+'" y="128" width="'+bw+'" height="22" fill="var(--irq)" opacity=".18"/>';p+=' V150 H'+x+' V128';
+      d+=' V70 H'+(x+gap);if(k<n-1)s+='<line x1="'+(x+gap/2)+'" x2="'+(x+gap/2)+'" y1="160" y2="190" stroke="var(--ua)" stroke-width="2"/><text x="'+(x+gap/2)+'" y="198" text-anchor="middle" font-size="10" fill="var(--ua)">확인</text>';
+      p+=' H'+(x+gap);x+=gap}
+    a+=' H'+(x);s+='<path d="'+d+'" fill="none" stroke="var(--ua)" stroke-width="2.2"/><path d="'+p+'" fill="none" stroke="var(--irq)" stroke-width="2"/><path d="'+a+'" fill="none" stroke="var(--ink)" stroke-width="1.6"/>';
+    sv.innerHTML=s;const labels=sv.querySelectorAll('text[font-size="14"]');for(let k=0;k<n;k++){const v=b[k];labels[k].textContent=v===13?'\\r':v===10?'\\n':String.fromCharCode(v)}
+    const tot=b.length*86.8;$('ukv').innerHTML=[['바이트 수',b.length+' B'],['비트 시간','868 tick = 8.68 µs'],['실제 보율','115,207 bps (+0.006%)'],['PIE=0 총합',(tot/1000).toFixed(2)+' ms'],['패킷 최소 시간',(b.length*86.8/1000).toFixed(2)+' ms + AUX 대기']].map(r=>'<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('')}
+  inp.addEventListener('input',draw);$('uGrab').addEventListener('click',()=>{const p=scope.lastPacket();if(p){inp.value=p.replace(/\r/g,'\\r').replace(/\n/g,'\\n');draw()}});draw();
+}catch(e){console.error(e)}
+
+/* ---------------- Input ---------------- */
+try{
+  let L=1;const mx=$('mX'),my=$('mY');
+  function ps2(){const dx=+mx.value,dy=+my.value;$('mXo').textContent=dx;$('mYo').textContent=dy;
+    const b0=0x08|(L?1:0)|(dx<0?0x10:0)|(dy<0?0x20:0),b1=dx&255,b2=dy&255;
+    const bx=(b0&0x10)?b1-256:b1,by=(b0&0x20)?b2-256:b2;const cxv=(b1<<24>>24),cyv=(b2<<24>>24);
+    const names=['Y 오버플로','X 오버플로','Y 부호','X 부호','항상 1','가운데','오른쪽','왼쪽'];
+    const cells=names.map((n,i)=>{const bit=7-i,v=(b0>>bit)&1;return '<td style="text-align:center"><div class="mono" style="font-size:16px;font-weight:600;color:'+(v?'var(--ink)':'var(--mute)')+'">'+v+'</div><div style="font-size:11.5px;color:var(--mute)">'+n+'</div></td>'}).join('');
+    $('ps2out').innerHTML='<div class="scroll"><table style="margin-top:8px"><thead><tr><th colspan="8">바이트 0 (상태) = '+hex(b0,2)+'</th></tr></thead><tbody><tr>'+cells+'</tr></tbody></table></div><div class="kv"><div><span>바이트 1 (X)</span><b>'+hex(b1,2)+'</b></div><div><span>바이트 2 (Y)</span><b>'+hex(b2,2)+'</b></div><div><span>실보드 해석 (9비트)</span><b>dx '+bx+', 화면 dy '+(-by)+'</b></div><div><span>CPulator 해석 (int8)</span><b style="color:'+(cxv!==dx||cyv!==dy?'var(--red)':'inherit')+'">dx '+cxv+', dy '+cyv+'</b></div></div><p class="note">실보드 버전은 상태 바이트의 부호 비트로 −256을 빼서 ±255까지 정확히 읽고, PS/2의 위쪽(+Y)을 화면의 아래쪽(+Y)으로 뒤집습니다. CPulator 버전은 <code>(int8_t)</code> 캐스트라 ±127을 넘는 이동이면 방향이 뒤집혀 읽힙니다(빨간색).'+'</p>'}
+  [mx,my].forEach(e=>e.addEventListener('input',ps2));$('mL').addEventListener('click',e=>{L^=1;e.currentTarget.classList.toggle('on',!!L);e.currentTarget.setAttribute('aria-pressed',!!L);e.currentTarget.textContent=L?'왼쪽 버튼 눌림':'왼쪽 버튼 뗌';ps2()});ps2();
+  const jf=$('joy'),jv=$('jV');const stepOf=s=>{const d=s-2048,m=Math.abs(d);if(m<=512)return 0;let sp=1+Math.floor((m-513)/384);if(sp>4)sp=4;return d<0?-sp:sp};
+  function joy(){const W=jf.clientWidth,H=jf.clientHeight,L=34,R=10,T=12,B=26,sx=v=>L+v/4095*(W-L-R),sy=v=>T+(4-v)/8*(H-T-B);const v=+jv.value;
+    let s='<svg viewBox="0 0 '+W+' '+H+'"><rect x="'+sx(1536)+'" y="'+T+'" width="'+(sx(2560)-sx(1536))+'" height="'+(H-T-B)+'" fill="var(--mute)" opacity=".1"/>';
+    [-4,-2,0,2,4].forEach(k=>s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+sy(k)+'" y2="'+sy(k)+'" stroke="var(--line)" stroke-width=".7"/><text x="'+(L-6)+'" y="'+(sy(k)+4)+'" text-anchor="end" font-size="12" fill="var(--mute)">'+k+'</text>');
+    [0,1024,2048,3072,4095].forEach(k=>s+='<text x="'+sx(k)+'" y="'+(H-8)+'" text-anchor="'+(k===4095?'end':'middle')+'" font-size="12" fill="var(--mute)">'+k+'</text>');
+    let d='';for(let a=0;a<=4095;a+=3)d+=(a?' L':'M')+sx(a)+' '+sy(stepOf(a));s+='<path d="'+d+'" fill="none" stroke="var(--cy)" stroke-width="2"/>';
+    s+='<circle cx="'+sx(v)+'" cy="'+sy(stepOf(v))+'" r="6" fill="var(--irq)"/><text x="'+sx(2048)+'" y="'+(T+14)+'" text-anchor="middle" font-size="12" fill="var(--mute)">데드존</text></svg>';jf.innerHTML=s;
+    const st=stepOf(v);$('jVo').textContent=v;$('joyTxt').textContent='ADC '+v+' → 20 ms마다 '+st+' px → 초당 '+st*50+' px. PS/2 이동량과 더해진 뒤 0~312, 0~232로 잘립니다.'}
+  jv.addEventListener('input',joy);observe(jf,joy);
+  const kf=$('key');
+  function key(){const W=kf.clientWidth,H=kf.clientHeight,L=92,R=26,end=120,sx=t=>L+t/end*(W-L-R);
+    const ed=[[12,1],[13.5,0],[14.2,1],[15.4,0],[16,1],[80,0],[81,1],[82.3,0]];const raw=t=>{let v=0;ed.forEach(e=>{if(t>=e[0])v=e[1]});return v};
+    let cand=0,chg=0,pr=0;const acc=[[0,0]];const polls=[];for(let t=0;t<=end;t+=10){const r=raw(t);polls.push([t,r]);if(r!==cand){cand=r;chg=t}if(t-chg>=20&&pr!==cand){pr=cand;acc.push([t,pr])}}
+    let s='<svg viewBox="0 0 '+W+' '+H+'">';const rowY=[34,94];['원시 KEY0','받아들인 값'].forEach((n,i)=>s+='<text x="0" y="'+(rowY[i]+4)+'" font-size="12.5" fill="currentColor">'+n+'</text>');
+    let d='M'+sx(0)+' '+(rowY[0]+12);ed.forEach(e=>d+=' H'+sx(e[0])+' V'+(rowY[0]+12-e[1]*24));d+=' H'+sx(end);s+='<path d="'+d+'" fill="none" stroke="var(--mute)" stroke-width="1.6"/>';
+    let a='M'+sx(0)+' '+(rowY[1]+12);acc.forEach(e=>a+=' H'+sx(e[0])+' V'+(rowY[1]+12-e[1]*24));a+=' H'+sx(end);s+='<path d="'+a+'" fill="none" stroke="var(--irq)" stroke-width="2.2"/>';
+    polls.forEach(p=>s+='<line x1="'+sx(p[0])+'" x2="'+sx(p[0])+'" y1="'+(rowY[0]+18)+'" y2="'+(rowY[1]-16)+'" stroke="var(--cy)" stroke-dasharray="2 3"/>');
+    for(let t=0;t<=end;t+=20)s+='<text x="'+sx(t)+'" y="'+(H-6)+'" text-anchor="middle" font-size="12" fill="var(--mute)">'+t+' ms</text>';
+    s+='</svg>';kf.innerHTML=s}
+  observe(kf,key);
+}catch(e){console.error(e)}
+
+/* ---------------- Nav highlight ---------------- */
+try{const links=[...document.querySelectorAll('#nav a')];const io=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){links.forEach(l=>l.classList.toggle('on',l.getAttribute('href')==='#'+e.target.id))}})},{rootMargin:'-40% 0px -55% 0px'});document.querySelectorAll('section.band').forEach(s=>io.observe(s))}catch(e){console.error(e)}
+}
+</script>
+
+</body></html>
