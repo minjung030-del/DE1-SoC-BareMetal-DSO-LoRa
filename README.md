@@ -15,7 +15,7 @@
 | **v0.1** | 2026.11 초 | 폴링(`timer_poll`) 기반 DSO · 64-pt FFT 초안 (CPulator) | [`src/텀프_초안업데이트ver_cpulator.c`](src/텀프_초안업데이트ver_cpulator.c) |
 | **v1.0** | 2026.11.06 | Timer 0(IRQ0) · Audio(IRQ6) 예외 벡터 통합 + 듀얼 소스(`DAC/ADC`) | [`src/de1soc_cpulator_irq_dual_source.c`](src/de1soc_cpulator_irq_dual_source.c) |
 | **v1.5** | 2026.11.24 | DE1-SoC 실보드 1차 이식 (`.reset`, WM8731 MMIO, ADC 조이스틱/KEY0) | [`src/de1soc_board_irq_dual_source_v1.c`](src/de1soc_board_irq_dual_source_v1.c) |
-| **v2.0 (최종)** | **2026.12.01** | **LINE IN 캘리브레이션 · Mode 1/2 이중 모드 · PS/2+조이스틱 통합 · Timer 1 115200 bps SW UART(LoRa E220) 완성** | **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** · **[11절 최종본 상세 보기](#11-최종-실보드-확장-구현-v20-final-board-build--20261201)** · **[펌웨어 인터랙티브 해부 (`docs/index.html`)](docs/index.html)** |
+| **v2.0 (최종)** | **2026.12.01** | **LINE IN 캘리브레이션 · Mode 1/2 이중 모드 · PS/2+조이스틱 통합 · Timer 1 115200 bps SW UART(LoRa E220) 완성** | **[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)** · **[11절 최종본 상세 보기](#11-최종-실보드-확장-구현-v20-final-board-build--20261201)** · **[펌웨어 인터랙티브 해부 (웹 시뮬레이션 바로가기)](https://minjung030-del.github.io/TermProject/)** |
 
 ---
 
@@ -380,8 +380,7 @@ DE1-SoC Computer 기본 이미지에서 외부 E220-900T22D LoRa 모듈에 직�
 ### 11.6 v2.0 최종 실보드 빌드 설정 및 인터랙티브 펌웨어 해부 문서
 
 * **Intel FPGA Monitor Program 빌드 주의사항**: 최종 v2.0 코드의 상단 주석에 명시된 대로, Monitor Program GUI 컴파일 설정에서 **`-mno-hw-mul` 및 `-mno-hw-div` 옵션을 제거**하고 빌드해야 정상 속도로 동작합니다.
-* **인터랙티브 펌웨어 해부 웹문서 ([`docs/index.html`](docs/index.html))**:
+* **인터랙티브 펌웨어 해부 웹문서 ([웹에서 바로 열기](https://minjung030-del.github.io/TermProject/) · 소스: [`docs/index.html`](docs/index.html))**:
   * 최종 실보드 코드(`de1soc_board_irq_dual_source.c`)의 실제 상수와 알고리즘을 브라우저에서 그대로 재현한 인터랙티브 기술 문서입니다.
   * 실시간 VGA 스코프·FFT 시뮬레이션, Avalon-MM 메모리 맵, Nios II 예외 진입 6단 파이프라인·스택 프레임 스텝 실행, 링버퍼·트리거·64-pt FFT 버터플라이·Mode 2 상태머신·115200 bps SW UART 비트 파형을 직접 조작하며 확인할 수 있습니다.
-  * *(GitHub Pages 활성화 시: `https://minjung030-del.github.io/TermProject/`에서 바로 열람 가능)*
 
