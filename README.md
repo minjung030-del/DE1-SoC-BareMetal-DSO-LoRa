@@ -27,7 +27,7 @@
 
 | 번호 | 핵심 컨셉 키워드 | 세부 설계 및 공학적 구현 내용 |
 | :---: | :--- | :--- |
-| **01** | **하드웨어 인터럽트 & 계층형 OS**<br>*(Timer & Audio IRQ Driven)* | • **Timer IRQ 0 (1ms SysTick)** 및 **Audio IRQ 6 (FIFO In/Out)**을 Nios II 예외 벡터(`.exceptions`, `0x20`)에 직접 등록하여 완벽한 비동기 백그라운드 처리 달성<br>• 30 FPS 비차단(Non-blocking) 슈퍼루프와 결합하여 결정론적 하드 실시간성(Deterministic Hard Real-Time) 확보<br>• 우측 패널 **`[SOURCE]` 토글**을 통해 `DAC PCM`(DDS 실시간 모니터링)과 `ADC Input`(외부/CPulator 입력) 간 듀얼 소스 선택 렌더링 지원 |
+| **01** | **하드웨어 인터럽트 & 계층형 OS**<br>*(Timer & Audio IRQ Driven)* | • **Timer IRQ 0** (1ms SysTick) 및 **Audio IRQ 6**(FIFO In/Out)을 Nios II 예외 벡터(`.exceptions`, `0x20`)에 직접 등록하여 완벽한 비동기 백그라운드 처리 달성<br>• 30 FPS 비차단(Non-blocking) 슈퍼루프와 결합하여 결정론적 하드 실시간성(Deterministic Hard Real-Time) 확보<br>• 우측 패널 **`[SOURCE]` 토글**을 통해 `DAC PCM`(DDS 실시간 모니터링)과 `ADC Input`(외부/CPulator 입력) 간 듀얼 소스 선택 렌더링 지원 |
 | **02** | **초경량 고정소수점 DSP 엔진**<br>*(Fixed-Point FFT & Split-View)* | • 16-bit 고정소수점 64-Point Radix-2 DIT FFT를 순수 정수 연산과 1사이클 비트 시프트로 직접 구현 (100MHz 기준 **0.25 ms 미만** 연산)<br>• **[안내]** 현재의 FFT 및 Fixed-Point(Q2.14) 스케일링 파라미터는 CPulator 시뮬레이션용 **임시(Draft) 설정**이며, 추후 실제 DE1-SoC 보드에서 오디오 코덱 입력 레벨($V_{\text{pp}}$) 실측 및 내장 하드웨어 FPU 활용 여부를 검토하여 최종 확정 예정<br>• 시간축 파형과 주파수 스펙트럼(32 Bins)을 분할 화면(Split-View)으로 실시간 렌더링하고 피크 주파수(kHz)를 OSD에 자동 도출 |
 | **03** | **대화형 HMI & 무깜빡임 선택적 렌더링**<br>*(Interactive GUI & Zero-Flicker)* | • PS/2 마우스 인터랙션을 통해 화면 우측의 `[+F]`, `[-F]`, `[+A]`, `[-A]` 버튼을 클릭하여 주파수/진폭 실시간 조작<br>• $V_1$ 전압 측정 커서선 및 `<T>` 트리거 레벨 마커 실시간 마우스 드래그 앤 드롭<br>• 화면 전체 갱신 대신 이전 픽셀만 선별 복원하는 선택적 소거(Selective Erase) 기법으로 CPU 점유율 3% 미만의 안정적인 30 FPS 구동 |
 
@@ -78,7 +78,7 @@
 
 ## 5. 공학적 설계 논리: 왜 협력형 슈퍼루프인가?
 
-선점형 RTOS(FreeRTOS 등) 대신 **비선점형 협력형 슈퍼루프(Cooperative Super-Loop)**를 채택한 데에는 명확한 4가지 공학적 계산과 근거가 있습니다:
+선점형 RTOS(FreeRTOS 등) 대신 **비선점형 협력형 슈퍼루프**(Cooperative Super-Loop)를 채택한 데에는 명확한 4가지 공학적 계산과 근거가 있습니다:
 
 > [!IMPORTANT]
 > **보고서 및 최종 발표용 핵심 논리**  
@@ -94,12 +94,12 @@
    * 즉, 렌더링이 2ms 만에 끝나고 즉시 고속 I/O 루프로 복귀하므로, 16ms 버퍼 여유를 가진 오디오 FIFO는 선점형 스케줄러 없이도 절대 넘치지 않습니다.
 
 2. **동기화 객체(Mutex/Semaphore) 및 크리티컬 섹션 오버헤드 배제**
-   * 선점형 RTOS에서는 VGA 화면 버퍼를 쓰는 도중 인터럽트로 마우스나 오디오 태스크가 선점하면 **화면 찢김(Tearing)이나 레이스 컨디션(Race Condition)**이 발생합니다.
+   * 선점형 RTOS에서는 VGA 화면 버퍼를 쓰는 도중 인터럽트로 마우스나 오디오 태스크가 선점하면 **화면 찢김**(Tearing)이나 **레이스 컨디션**(Race Condition)이 발생합니다.
    * 이를 방지하기 위해 락(Lock)이나 인터럽트 마스킹(`cli`/`sti`)을 사용하면 100MHz 프로세서에서도 막대한 사이클 낭비가 일어납니다.
-   * 협력형 모델은 각 서브루틴이 **CPU를 완전 독점(Run-to-Completion)**하므로 별도 락 없이도 모든 공유 데이터 접근의 **원자성(Atomicity)**이 100% 보장됩니다.
+   * 협력형 모델은 각 서브루틴이 **CPU를 완전 독점**(Run-to-Completion)하므로 별도 락 없이도 모든 공유 데이터 접근의 **원자성**(Atomicity)이 100% 보장됩니다.
 
 3. **온칩 메모리(SRAM) 절약 및 컨텍스트 스위칭 제로**
-   * 선점형 RTOS는 태스크마다 1~2 KB의 독립 스택을 요구하여 극심한 메모리 낭비가 발생하지만, 협력형은 **단일 시스템 스택(Single Stack)**만 공유합니다.
+   * 선점형 RTOS는 태스크마다 1~2 KB의 독립 스택을 요구하여 극심한 메모리 낭비가 발생하지만, 협력형은 **단일 시스템 스택**(Single Stack)만 공유합니다.
    * Nios II는 범용 레지스터가 32개에 달하여 1ms마다 레지스터를 백업/복원하면 매초 수만 사이클의 오버헤드가 발생하지만, 협력형은 일반 C 함수 호출(`call`/`ret`) 메커니즘만 사용하여 오버헤드가 0입니다.
 
 4. **엄격한 결정론적 실행(Deterministic Timing) 보장**
@@ -107,7 +107,7 @@
 
 5. **[참고] FFT 연산에서의 부동소수점 유닛(FPU) 활용 가능성 및 임시 파라미터 안내 (선택 사항)**
    * **현재 구현 (비트 시프트 기반 고정소수점)**:
-     * 본 프로젝트의 64-pt FFT는 연산 지연(Latency)을 최소화하기 위해 **단 1사이클에 수행되는 산술 비트 시프트(`>>`, `<<`)**를 사용하여 스케일링과 나눗셈을 처리했습니다 (100MHz 기준 연산 시간 **0.25ms 미만** 달성).
+     * 본 프로젝트의 64-pt FFT는 연산 지연(Latency)을 최소화하기 위해 **단 1사이클에 수행되는 산술 비트 시프트**(`>>`, `<<`)를 사용하여 스케일링과 나눗셈을 처리했습니다 (100MHz 기준 연산 시간 **0.25ms 미만** 달성).
      * **[중요 - 임시 파라미터 명시]**: 현재 코드에 적용된 FFT 비트 분할(Q2.14) 및 스케일링 파라미터는 CPulator 시뮬레이션 환경에 맞춘 **임시(Draft) 설정**입니다. 추후 실제 DE1-SoC 하드웨어 보드에서 Audio Codec Line-In 전압 레벨($V_{\text{pp}}$)을 오실로스코프로 실측하고, Nios II 내장 FPU(`nios2_floating_point`) 활용 여부를 종합 검토한 후 최종 결정 및 최적화될 예정입니다.
    * **하드웨어 FPU 활용 (대안 옵션)**:
      * 본 DE1-SoC Computer 시스템의 Nios II 코어에는 **하드웨어 FPU(`nios2_floating_point` Custom Instruction)가 기본 내장**되어 있습니다.
@@ -400,7 +400,7 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
   * 64-pt Radix-2 FFT는 `Q2.14` Twiddle LUT와 `int64_t` 중간 곱셈(`>> 14`), 제곱근 없는 `Alpha-Max + Beta-Min` 근사(`hi + (lo>>2) + (lo>>3)`, 오차 `-2.8% ~ +6.8%`)로 FPU 없이 30 FPS 실시간성을 달성했습니다.
 * **Mode 1 / Mode 2 이중 동작 모드 및 래치 경보**
   * **Mode 1**: 곱셈 없는 32-bit 위상누적 DDS 사인파(`0 ~ 3.50 kHz`, `Level 0~5`, 최대 진폭 `±29,750` 클리핑 방지) + `1000 ms` 주기 LoRa 상태 송신.
-  * **Mode 2**: `OVER_FREQ` (`peak_hz > LimF`, `≥ 15 mVpk`) 및 `OVER_AMP` (`time_peak_mv ≥ LimA`)를 매 프레임 판정해 **2초 알람 홀드**(`1.00 kHz` Level 5↔1, `250 ms` 교번 경보음)를 구동하고, 구간 최대 `PEAK`/`MAG`와 이상 플래그를 **래치(Latch)**로 보존해 `2000 ms` 주기 LoRa 송신이 성공(`res == 1`)할 때까지 단발성 이상도 유실 없이 보고합니다.
+  * **Mode 2**: `OVER_FREQ` (`peak_hz > LimF`, `≥ 15 mVpk`) 및 `OVER_AMP` (`time_peak_mv ≥ LimA`)를 매 프레임 판정해 **2초 알람 홀드**(`1.00 kHz` Level 5↔1, `250 ms` 교번 경보음)를 구동하고, 구간 최대 `PEAK`/`MAG`와 이상 플래그를 **래치**(Latch)로 보존해 `2000 ms` 주기 LoRa 송신이 성공(`res == 1`)할 때까지 단발성 이상도 유실 없이 보고합니다.
 * **OR 병합 듀얼 포인터 입력 (`v2_dual_pointer_input.png`)**
 
   ![듀얼 포인터 입력 시스템](assets/v2_dual_pointer_input.png)
