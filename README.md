@@ -345,7 +345,7 @@ Intel FPGA Monitor Program 및 실제 DE1-SoC 하드웨어 보드 구동을 위�
 > **최종 설계 제목**: **DE1-SoC Nios II 기반 실시간 오실로스코프 스펙트럼 분석기 및 원격 이상감지 경보 시스템**  
 > **공식 문서**: [`설계계획서_Public.docx`](docs/설계계획서_Public.docx) (11/10) · [`최종결과보고서_Public.docx`](docs/최종결과보고서_Public.docx) (12/01) · [펌웨어 인터랙티브 해부 웹페이지](https://minjung030-del.github.io/TermProject/)
 
-앞선 1~10절의 설계·시뮬레이션 및 v1.5(11/17~11/24) 실보드 1차 이식 이후, 실제 DE1-SoC 하드웨어에서 전압 캘리브레이션, 이중 동작 모드(계측기 + 원격 이상 감지기), PS/2 마우스+조이스틱 통합 포인터, 그리고 하드웨어 UART 부재를 해결한 소프트웨어 비트뱅잉 UART 기반 LoRa 무선 경보 송신까지 확장해 최종본(**[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)**, 1,587줄)을 완성하고 실보드 10개 검증 항목을 전량 PASS했습니다.
+앞선 1–10절의 설계·시뮬레이션 및 v1.5(11/17–11/24) 실보드 1차 이식 이후, 실제 DE1-SoC 하드웨어에서 전압 캘리브레이션, 이중 동작 모드(계측기 + 원격 이상 감지기), PS/2 마우스+조이스틱 통합 포인터, 그리고 하드웨어 UART 부재를 해결한 소프트웨어 비트뱅잉 UART 기반 LoRa 무선 경보 송신까지 확장해 최종본(**[`src/de1soc_board_irq_dual_source.c`](src/de1soc_board_irq_dual_source.c)**, 1,587줄)을 완성하고 실보드 10개 검증 항목을 전량 PASS했습니다.
 
 ### 11.1 v1.5 (2026.11.24) → v2.0 최종본 (2026.12.01) 주요 진화 요약
 
